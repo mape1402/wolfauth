@@ -27,6 +27,26 @@ Implemented capabilities:
 - Assignment validation for unknown permissions, unknown roles, invalid targets, and invalid grants.
 - CI coverage for build, tests, pack, and release packaging.
 
+## Host-owned database configuration
+
+Hosts using the Entity Framework Core project can opt in to its persistence after registering WolfAuth. For example, a host that uses the EF Core SQL Server provider can register its connection and explicitly select its own migrations assembly.
+
+```csharp
+using Microsoft.EntityFrameworkCore;
+using WolfAuth.AspNetCore;
+using WolfAuth.EntityFrameworkCore;
+
+var connectionString = builder.Configuration.GetConnectionString("WolfAuth")
+    ?? throw new InvalidOperationException("The WolfAuth connection string is required.");
+
+builder.Services.AddWolfAuth();
+builder.Services.AddWolfAuthEntityFrameworkCore(options => options.UseSqlServer(
+    connectionString,
+    sql => sql.MigrationsAssembly(typeof(Program).Assembly.GetName().Name)));
+```
+
+The host creates and applies migrations for `WolfAuthDbContext`. WolfAuth uses the selected store for authorization, subjects, assignments, audit, and commits in the same dependency injection scope. If the host omits the provider, resolving the store fails with a configuration error.
+
 ## Remaining Future Work
 
 The implementation deliberately keeps some areas at foundation level:
@@ -35,7 +55,6 @@ The implementation deliberately keeps some areas at foundation level:
 - Microsoft Graph directory search is not included yet.
 - Invitation workflows and email sender abstractions are not included yet.
 - Distributed cache support is not included yet.
-- Database migrations are not generated in this pass; hosts can integrate `WolfAuthDbContext` into their migration workflow.
 
 ## Validation
 

@@ -14,6 +14,10 @@ public sealed class WolfAuthDbContext : DbContext
     public WolfAuthDbContext(DbContextOptions<WolfAuthDbContext> options)
         : base(options)
     {
+        if (options.Extensions.Count(extension => extension.Info.IsDatabaseProvider) != 1)
+        {
+            throw new InvalidOperationException("The host must configure exactly one database provider for WolfAuthDbContext.");
+        }
     }
 
     /// <summary>
