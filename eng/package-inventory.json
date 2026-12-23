@@ -1,0 +1,92 @@
+{
+  "schemaVersion": 1,
+  "repository": "mape1402/wolfauth",
+  "evaluatedSourceSha": "2b0b2f5597731e27c1bd3697d4602ae062cdf4e9",
+  "packages": [
+    {
+      "id": "WolfAuth",
+      "project": "src/WolfAuth/WolfAuth.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net8.0",
+        "net9.0",
+        "net10.0"
+      ]
+    },
+    {
+      "id": "WolfAuth.AspNetCore",
+      "project": "src/WolfAuth.AspNetCore/WolfAuth.AspNetCore.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net8.0",
+        "net9.0",
+        "net10.0"
+      ]
+    },
+    {
+      "id": "WolfAuth.Microsoft.EntraId",
+      "project": "src/WolfAuth.Microsoft.EntraId/WolfAuth.Microsoft.EntraId.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net8.0",
+        "net9.0",
+        "net10.0"
+      ]
+    },
+    {
+      "id": "WolfAuth.OpenIdConnect",
+      "project": "src/WolfAuth.OpenIdConnect/WolfAuth.OpenIdConnect.csproj",
+      "kind": "library",
+      "frameworks": [
+        "net8.0",
+        "net9.0",
+        "net10.0"
+      ]
+    }
+  ],
+  "excludedProjects": [
+    "samples/WolfAuth.EntraIdWebSite/WolfAuth.EntraIdWebSite.csproj",
+    "samples/WolfAuth.SampleApi/WolfAuth.SampleApi.csproj",
+    "src/WolfAuth.EntityFrameworkCore/WolfAuth.EntityFrameworkCore.csproj",
+    "tests/WolfAuth.Tests/WolfAuth.Tests.csproj",
+    "eng/SymbolVerification/SymbolVerification.csproj",
+    "tests/WolfAuth.SymbolVerification.Tests/WolfAuth.SymbolVerification.Tests.csproj"
+  ],
+  "testProjects": [
+    "tests/WolfAuth.Tests/WolfAuth.Tests.csproj",
+    "tests/WolfAuth.SymbolVerification.Tests/WolfAuth.SymbolVerification.Tests.csproj"
+  ],
+  "verificationFrameworks": [
+    "net8.0",
+    "net9.0",
+    "net10.0"
+  ],
+  "testFrameworks": [
+    "net8.0"
+  ],
+  "coverage": {
+    "existingWorkflowFloor": {
+      "lines": 99,
+      "branches": 99
+    },
+    "lineMinimum": 99,
+    "branchMinimum": 99,
+    "assemblies": [
+      "WolfAuth",
+      "WolfAuth.AspNetCore",
+      "WolfAuth.EntityFrameworkCore",
+      "WolfAuth.Microsoft.EntraId",
+      "WolfAuth.OpenIdConnect"
+    ],
+    "includeNonpackableEntityFrameworkHelper": true,
+    "proposalBasis": "Retain existing 99/99 total gate across all five originally instrumented assemblies. Actual original baseline1710/1710lines and468/468branches.",
+    "collector": "existing pinned coverlet.msbuild 10.1.0"
+  },
+  "versionProviders": {
+    "preserveExplicitDependencies": true,
+    "preserveSourceVersionAndMinVerFallback": true,
+    "publicVersionSelected": false
+  },
+  "symbolFormat": "snupkg",
+  "publicationEnabledByInventory": false
+}
