@@ -7,10 +7,12 @@ using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Hosting;
 using Microsoft.AspNetCore.Http;
 using Microsoft.AspNetCore.TestHost;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WolfAuth.AspNetCore;
+using WolfAuth.EntityFrameworkCore;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace WolfAuth.Tests.Integration;
@@ -20,13 +22,27 @@ namespace WolfAuth.Tests.Integration;
 /// </summary>
 public sealed class WolfAuthAspNetCoreIntegrationTests
 {
+    private const string ContractPermission = "contracts.events.view";
+    private const string UnavailablePolicy = "contracts.policy.unavailable";
+
+    private enum StorageBackend
+    {
+        Default,
+        EntityFramework,
+        MissingProvider
+    }
+
     /// <summary>
     /// Verifies a protected endpoint allows subjects with matching assignments.
     /// </summary>
-    [Fact]
-    public async Task ProtectedEndpoint_AllowsSubjectWithPermissionAssignment()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProtectedEndpoint_AllowsSubjectWithPermissionAssignment(bool useDatabase)
     {
-        using var server = CreateServer(grantProtectedPermission: true);
+        using var server = await CreateServerAsync(
+            grantProtectedPermission: true,
+            useDatabase ? StorageBackend.EntityFramework : StorageBackend.Default);
         using var client = server.CreateClient();
 
         var response = await client.GetAsync("/contracts");
@@ -37,10 +53,14 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     /// <summary>
     /// Verifies a protected endpoint denies subjects without matching assignments.
     /// </summary>
-    [Fact]
-    public async Task ProtectedEndpoint_DeniesSubjectWithoutPermissionAssignment()
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProtectedEndpoint_DeniesSubjectWithoutPermissionAssignment(bool useDatabase)
     {
-        using var server = CreateServer(grantProtectedPermission: false);
+        using var server = await CreateServerAsync(
+            grantProtectedPermission: false,
+            useDatabase ? StorageBackend.EntityFramework : StorageBackend.Default);
         using var client = server.CreateClient();
 
         var response = await client.GetAsync("/contracts");
@@ -49,18 +69,65 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     }
 
     /// <summary>
+    /// Verifies a missing EF provider aborts authorization even when the default store would grant access.
+    /// </summary>
+    [Fact]
+    public async Task ProtectedEndpoint_FailsClosedWhenEntityFrameworkProviderIsMissing()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: false, StorageBackend.MissingProvider);
+        using var client = server.CreateClient();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetAsync("/contracts"));
+
+        Assert.Contains("configure exactly one database provider", exception.Message);
+    }
+
+    /// <summary>
+    /// Verifies that a policy evaluator error aborts the request even when the subject has its required permission.
+    /// </summary>
+    [Fact]
+    public async Task ProtectedEndpoint_FailsClosedWhenPolicyEvaluationThrows()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: true, StorageBackend.EntityFramework);
+        using var client = server.CreateClient();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() => client.GetAsync("/policy-protected"));
+
+        Assert.Equal("Test policy unavailable.", exception.Message);
+    }
+
+    /// <summary>
+    /// Verifies the effective-access API returns grants persisted by the configured store.
+    /// </summary>
+    [Fact]
+    public async Task AdminApi_ReportsEffectiveAccessFromConfiguredDatabase()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: true, StorageBackend.EntityFramework);
+        using var client = server.CreateClient();
+        var jsonOptions = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
+
+        var access = await client.GetFromJsonAsync<WolfAuthEffectiveAccess>(
+            "/security/subjects/subject-1/effective-access", jsonOptions);
+
+        Assert.NotNull(access);
+        Assert.True(access.IsKnownSubject);
+        Assert.Equal("Test Subject", access.Subject.DisplayName);
+        Assert.True(access.HasPermission(ContractPermission));
+    }
+
+    /// <summary>
     /// Verifies the administration API handles effective access, validation, upsert, and removal.
     /// </summary>
     [Fact]
     public async Task AdminApi_HandlesEffectiveAccessValidationUpsertAndRemoval()
     {
-        using var server = CreateServer(grantProtectedPermission: false);
+        using var server = await CreateServerAsync(grantProtectedPermission: false, StorageBackend.Default);
         using var client = server.CreateClient();
         var jsonOptions = server.Services
             .GetRequiredService<IOptions<HttpJsonOptions>>()
             .Value
             .SerializerOptions;
-        var assignment = SubjectPermission("assignment-1", "subject-1", "contracts.events.view");
+        var assignment = SubjectPermission("assignment-1", "subject-1", ContractPermission);
 
         var effectiveAccess = await client.GetAsync("/security/subjects/subject-1/effective-access");
         var validation = await client.PostAsJsonAsync("/security/assignments/validate", assignment, jsonOptions);
@@ -81,15 +148,17 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     /// Creates a test server hosting WolfAuth endpoints.
     /// </summary>
     /// <param name="grantProtectedPermission">Whether to seed the protected endpoint permission.</param>
+    /// <param name="storage">The persistence configuration used by the test host.</param>
     /// <returns>The configured test server.</returns>
-    private static TestServer CreateServer(bool grantProtectedPermission)
+    private static async Task<TestServer> CreateServerAsync(bool grantProtectedPermission, StorageBackend storage)
     {
         var subject = TestSubject("subject-1");
+        var permission = SubjectPermission("protected-permission", subject.SubjectId, ContractPermission);
         IReadOnlyList<WolfAuthAssignment> assignments = grantProtectedPermission
-            ? [SubjectPermission("protected-permission", subject.SubjectId, "contracts.events.view")]
-            : Array.Empty<WolfAuthAssignment>();
-        var policyName = new WolfAuthPolicyNameCodec()
-            .CreatePermissionPolicyName("contracts.events.view");
+            ? [permission]
+            : [];
+        var codec = new WolfAuthPolicyNameCodec();
+        var databaseName = Guid.NewGuid().ToString("N");
 
         var builder = new WebHostBuilder()
             .ConfigureServices(services =>
@@ -100,12 +169,26 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                     .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
                 services.AddWolfAuth(wolf =>
                 {
-                    wolf.Registry.AddPermission("contracts.events.view");
-                    wolf.Registry.AddRole("reader", role => role.AddPermission("contracts.events.view"));
+                    wolf.Registry.AddPermission(ContractPermission);
+                    wolf.Registry.AddRole("reader", role => role.AddPermission(ContractPermission));
+                    wolf.Registry.AddPolicy(UnavailablePolicy, requiredPermissions: [ContractPermission]);
+                    var defaultStoreSubject = storage == StorageBackend.Default
+                        ? subject
+                        : subject with { DisplayName = "In-memory control" };
                     wolf.Store = new WolfAuthInMemoryPersistenceStore(
-                        [new WolfAuthStoredSubject { Subject = subject }],
-                        assignments);
+                        [new WolfAuthStoredSubject { Subject = defaultStoreSubject }],
+                        storage == StorageBackend.Default ? assignments : [permission]);
                 });
+                services.AddSingleton<IWolfAuthPolicyEvaluator, UnavailablePolicyEvaluator>();
+
+                if (storage == StorageBackend.EntityFramework)
+                {
+                    services.AddWolfAuthEntityFrameworkCore(options => options.UseInMemoryDatabase(databaseName));
+                }
+                else if (storage == StorageBackend.MissingProvider)
+                {
+                    services.AddWolfAuthEntityFrameworkCore(_ => { });
+                }
             })
             .Configure(application =>
             {
@@ -116,12 +199,39 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                 {
                     endpoints
                         .MapGet("/contracts", () => Results.Ok(new { message = "allowed" }))
-                        .RequireAuthorization(policyName);
+                        .RequireAuthorization(codec.CreatePermissionPolicyName(ContractPermission));
+                    endpoints
+                        .MapGet("/policy-protected", () => Results.Ok())
+                        .RequireAuthorization(codec.CreatePolicyPolicyName(UnavailablePolicy));
                     endpoints.MapWolfAuthAdminApi("/security");
                 });
             });
 
-        return new TestServer(builder);
+        var server = new TestServer(builder);
+        if (storage != StorageBackend.EntityFramework)
+        {
+            return server;
+        }
+
+        try
+        {
+            await using var scope = server.Services.CreateAsyncScope();
+            var services = scope.ServiceProvider;
+            await services.GetRequiredService<IWolfAuthSubjectStore>()
+                .UpsertSubjectAsync(new WolfAuthStoredSubject { Subject = subject });
+            if (grantProtectedPermission)
+            {
+                await services.GetRequiredService<IWolfAuthAssignmentStore>().UpsertAssignmentAsync(permission);
+            }
+
+            await services.GetRequiredService<IWolfAuthUnitOfWork>().CommitAsync();
+            return server;
+        }
+        catch
+        {
+            server.Dispose();
+            throw;
+        }
     }
 
     /// <summary>
@@ -173,6 +283,24 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
             ExternalUserId = subjectId,
             DisplayName = "Test Subject"
         };
+    }
+
+    /// <summary>
+    /// Simulates an unavailable host-defined policy at the real policy evaluation boundary.
+    /// </summary>
+    private sealed class UnavailablePolicyEvaluator : IWolfAuthPolicyEvaluator
+    {
+        /// <inheritdoc />
+        public WolfAuthPolicyKey PolicyKey => UnavailablePolicy;
+
+        /// <inheritdoc />
+        public ValueTask<WolfAuthEvaluationResult> EvaluateAsync(
+            WolfAuthEvaluationContext context,
+            CancellationToken cancellationToken = default)
+        {
+            return ValueTask.FromException<WolfAuthEvaluationResult>(
+                new InvalidOperationException("Test policy unavailable."));
+        }
     }
 
     /// <summary>
