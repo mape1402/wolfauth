@@ -79,6 +79,92 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
             client.GetAsync("/security/local-state/"));
     }
 
+    /// <summary>
+    /// Verifies authenticated resource decisions return Forbidden for non-owners and expose audited overrides.
+    /// </summary>
+    [Fact]
+    public async Task ResourceDecisionApi_EnforcesOwnershipAndShowsAudit()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: true, StorageBackend.EntityFramework);
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var services = scope.ServiceProvider;
+            var subjects = services.GetRequiredService<IWolfAuthSubjectStore>();
+            var assignments = services.GetRequiredService<IWolfAuthAssignmentStore>();
+            var teams = services.GetRequiredService<IWolfAuthTeamStore>();
+            var unitOfWork = services.GetRequiredService<IWolfAuthUnitOfWork>();
+            foreach (var subjectId in new[] { "outsider", "admin", "ungranted" })
+            {
+                await subjects.UpsertSubjectAsync(new WolfAuthStoredSubject
+                { Subject = TestSubject(subjectId) });
+            }
+
+            await assignments.UpsertAssignmentAsync(SubjectPermission(
+                "outsider-permission", "outsider", ContractPermission));
+            await assignments.UpsertAssignmentAsync(new WolfAuthAssignment
+            {
+                AssignmentId = "admin-role",
+                TargetKind = WolfAuthAssignmentTargetKind.Subject,
+                SubjectId = "admin",
+                GrantKind = WolfAuthAssignmentGrantKind.Role,
+                RoleKey = WolfAuthRoleKey.Administrator
+            });
+            await teams.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "ops", DisplayName = "Operations" });
+            await unitOfWork.CommitAsync();
+            await teams.AddMembershipAsync(new WolfAuthTeamMembership
+            { TeamKey = "ops", SubjectId = "subject-1" });
+            await services.GetRequiredService<IWolfAuthResourceOwnershipStore>()
+                .CreateOwnershipAsync(new WolfAuthResourceOwnership
+                { ResourceKey = "project:42", TeamKey = "ops" }, "admin", "Initial owner", "policy-1");
+            await unitOfWork.CommitAsync();
+        }
+
+        using var client = server.CreateClient();
+        var jsonOptions = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
+        var request = new WolfAuthResourceDecisionRequest
+        {
+            PermissionKey = ContractPermission,
+            ResourceKey = "project:42",
+            PolicyVersion = "policy-1"
+        };
+
+        async Task<(HttpStatusCode Status, WolfAuthEvaluationReason Reason)> Check(
+            string subjectId, WolfAuthResourceDecisionRequest? decisionRequest = null)
+        {
+            client.DefaultRequestHeaders.Remove("X-Test-Subject");
+            client.DefaultRequestHeaders.Add("X-Test-Subject", subjectId);
+            using var response = await client.PostAsJsonAsync(
+                "/security/resource-decisions/", decisionRequest ?? request, jsonOptions);
+            using var json = await response.Content.ReadFromJsonAsync<JsonDocument>();
+            return (response.StatusCode, (WolfAuthEvaluationReason)json!.RootElement.GetProperty("reason").GetInt32());
+        }
+
+        Assert.Equal((HttpStatusCode.OK, WolfAuthEvaluationReason.AllowedByResourceOwner),
+            await Check("subject-1"));
+        Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedResourceOwnership),
+            await Check("outsider"));
+        Assert.Equal((HttpStatusCode.OK, WolfAuthEvaluationReason.AllowedByAdministratorOverride),
+            await Check("admin"));
+        Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedMissingPermission),
+            await Check("ungranted"));
+        Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedInvalidRequest),
+            await Check("subject-1", request with { PolicyVersion = "" }));
+        Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedResourceOwnership),
+            await Check("admin", request with { ResourceKey = "project:missing" }));
+
+        client.DefaultRequestHeaders.Remove("X-Test-Subject");
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
+        using var pageRequest = new HttpRequestMessage(HttpMethod.Get, "/security/local-state/");
+        pageRequest.Headers.Accept.ParseAdd("text/html");
+        using var pageResponse = await client.SendAsync(pageRequest);
+        var html = await pageResponse.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
+        Assert.Contains("DeniedResourceOwnership", html, StringComparison.Ordinal);
+        Assert.Contains("AllowedByAdministratorOverride", html, StringComparison.Ordinal);
+        Assert.Contains("resource: project:42", html, StringComparison.Ordinal);
+        Assert.Contains("outcome: denied", html, StringComparison.Ordinal);
+    }
+
     private const string ContractPermission = "contracts.events.view";
     private const string UnavailablePolicy = "contracts.policy.unavailable";
 
@@ -249,6 +335,8 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                 {
                     wolf.Registry.AddPermission(ContractPermission);
                     wolf.Registry.AddRole("reader", role => role.AddPermission(ContractPermission));
+                    wolf.Registry.AddRole(WolfAuthRoleKey.Administrator,
+                        role => role.AddPermission(ContractPermission));
                     wolf.Registry.AddPolicy(UnavailablePolicy, requiredPermissions: [ContractPermission]);
                     var defaultStoreSubject = storage == StorageBackend.Default
                         ? subject
@@ -285,6 +373,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                         .RequireAuthorization(codec.CreatePolicyPolicyName(UnavailablePolicy));
                     endpoints.MapWolfAuthAdminApi("/security");
                     endpoints.MapWolfAuthLocalStateApi("local-admin", "/security/local-state");
+                    endpoints.MapWolfAuthResourceDecisionApi("/security/resource-decisions");
                 });
             });
 
@@ -411,7 +500,8 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var ticket = new AuthenticationTicket(
-                TestPrincipal("subject-1", Request.Headers["X-Test-Admin"] == "true"),
+                TestPrincipal(Request.Headers["X-Test-Subject"].FirstOrDefault() ?? "subject-1",
+                    Request.Headers["X-Test-Admin"] == "true"),
                 Scheme.Name);
 
             return Task.FromResult(AuthenticateResult.Success(ticket));

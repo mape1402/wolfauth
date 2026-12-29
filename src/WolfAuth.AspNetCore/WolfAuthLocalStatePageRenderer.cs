@@ -34,6 +34,8 @@ public sealed class WolfAuthLocalStatePageRenderer
         AppendSection(page, "Recent audit", snapshot.RecentAudit.Select(record =>
             $"{Encode(record.Action.ToString())} — actor: {Encode(record.ActorSubjectId?.ToString() ?? string.Empty)}; " +
             $"reason: {Encode(record.Metadata.GetValueOrDefault("reason", string.Empty))}; " +
+            $"resource: {Encode(record.Metadata.GetValueOrDefault("resourceKey", string.Empty))}; " +
+            $"outcome: {(record.Succeeded ? "allowed" : "denied")}; " +
             $"policy: {Encode(record.Metadata.GetValueOrDefault("policyVersion", string.Empty))}"));
         return page.Append("</body></html>").ToString();
     }

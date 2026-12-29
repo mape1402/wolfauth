@@ -79,4 +79,44 @@ public static class WolfAuthEndpointRouteBuilderExtensions
             .WithName("WolfAuthGetLocalState");
         return group;
     }
+
+    /// <summary>
+    /// Maps an authenticated resource decision API with explicit denial reasons.
+    /// </summary>
+    /// <param name="endpoints">The endpoint route builder.</param>
+    /// <param name="prefix">The route prefix.</param>
+    /// <returns>The authenticated route group.</returns>
+    public static RouteGroupBuilder MapWolfAuthResourceDecisionApi(
+        this IEndpointRouteBuilder endpoints,
+        string prefix = "/wolfauth/resource-decisions")
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+
+        var group = endpoints.MapGroup(prefix).RequireAuthorization();
+        group.MapPost("/", async (
+                WolfAuthResourceDecisionRequest request,
+                IWolfAuthCurrentSubjectAccessor subjects,
+                IWolfAuthEvaluator evaluator,
+                IWolfAuthUnitOfWork unitOfWork,
+                CancellationToken cancellationToken) =>
+            {
+                var subject = await subjects.GetCurrentSubjectAsync(cancellationToken);
+                if (subject is null)
+                {
+                    return Results.Forbid();
+                }
+
+                var context = WolfAuthEvaluationContext.ForPermission(
+                    subject, request.PermissionKey, request.ScopeKey,
+                    new WolfAuthResourceReference { ResourceKey = request.ResourceKey })
+                    with { PolicyVersion = request.PolicyVersion };
+                var result = await evaluator.CanAsync(context, cancellationToken);
+                await unitOfWork.CommitAsync(cancellationToken);
+                return Results.Json(result, statusCode: result.IsAllowed
+                    ? StatusCodes.Status200OK
+                    : StatusCodes.Status403Forbidden);
+            })
+            .WithName("WolfAuthEvaluateResourceDecision");
+        return group;
+    }
 }
