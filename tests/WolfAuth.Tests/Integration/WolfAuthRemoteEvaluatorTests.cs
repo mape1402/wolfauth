@@ -561,10 +561,124 @@ public sealed class WolfAuthRemoteEvaluatorTests
         Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
     }
 
+    /// <summary>
+    /// A verified remote decision is reused only while its optional TTL cache is current.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_ReusesOptInVersionedDecisionCache()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(JsonResponse(AllowedDecision)));
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(handler, cache: cache);
+
+        var first = await evaluator.CanAsync(Context());
+        var second = await evaluator.CanAsync(Context());
+
+        Assert.True(first.IsAllowed);
+        Assert.True(second.IsAllowed);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal("policy-7", cache.GetStatus(Scope).PolicyVersion);
+    }
+
+    /// <summary>
+    /// A successful assignment change clears decisions before the next authorization.
+    /// </summary>
+    [Fact]
+    public async Task UpsertAssignmentAsync_InvalidatesCachedDecision()
+    {
+        const string assignment = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin","result":{"assignment":{"assignmentId":"grant-1","targetKind":0,"subjectId":"subject-1","grantKind":1,"permissionKey":"projects.edit","scopeKey":"global"}}}
+            """;
+        var handler = new StubHandler(request => Task.FromResult(JsonResponse(
+            request.RequestUri?.AbsolutePath == "/v1/decisions" ? AllowedDecision : assignment)));
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(handler, cache: cache);
+        await evaluator.CanAsync(Context());
+
+        var result = await evaluator.UpsertAssignmentAsync(AssignmentRequest());
+        await evaluator.CanAsync(Context());
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(3, handler.CallCount);
+    }
+
+    /// <summary>
+    /// A successful removal clears cached decisions before the next authorization.
+    /// </summary>
+    [Fact]
+    public async Task RemoveAssignmentAsync_InvalidatesCachedDecision()
+    {
+        const string removal = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin","assignmentId":"grant-1","removed":true}
+            """;
+        var handler = new StubHandler(request => Task.FromResult(JsonResponse(
+            request.RequestUri?.AbsolutePath == "/v1/decisions" ? AllowedDecision : removal)));
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(handler, cache: cache);
+        await evaluator.CanAsync(Context());
+
+        var removed = await evaluator.RemoveAssignmentAsync("grant-1", "admin");
+        await evaluator.CanAsync(Context());
+
+        Assert.True(removed);
+        Assert.Equal(3, handler.CallCount);
+    }
+
+    /// <summary>
+    /// The optional cache is registered only when the host configures a positive TTL.
+    /// </summary>
+    [Fact]
+    public void AddWolfAuthRemote_RegistersOptInCache()
+    {
+        var services = new ServiceCollection();
+        services.AddWolfAuth();
+        services.AddWolfAuthRemote(new WolfAuthRemoteClientOptions
+        { Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1) });
+        using var provider = services.BuildServiceProvider();
+
+        Assert.NotNull(provider.GetRequiredService<WolfAuthRemoteDecisionCache>());
+    }
+
+    /// <summary>
+    /// Cached remote decisions still write an actor, reason and version before returning.
+    /// </summary>
+    [Fact]
+    public async Task AddWolfAuthRemote_AuditsEveryCachedDecisionDurably()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(JsonResponse(AllowedDecision)));
+        var audit = new RecordingDecisionAuditStore();
+        var services = new ServiceCollection();
+        services.AddWolfAuth(wolf => wolf.Registry.AddPermission("projects.edit"));
+        services.AddSingleton<IWolfAuthDecisionAuditStore>(audit);
+        services.AddSingleton<IWolfAuthRemoteServiceTokenProvider>(
+            new StubTokenProvider("test-service-token"));
+        services.AddWolfAuthRemote(new WolfAuthRemoteClientOptions
+        { Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1) });
+        services.AddHttpClient<WolfAuthRemoteEvaluator>(client =>
+                client.BaseAddress = new Uri("https://policy.example.test/"))
+            .ConfigurePrimaryHttpMessageHandler(() => handler);
+        await using var provider = services.BuildServiceProvider();
+        await using var scope = provider.CreateAsyncScope();
+        var evaluator = scope.ServiceProvider.GetRequiredService<IWolfAuthEvaluator>();
+
+        await evaluator.CanAsync(Context());
+        await evaluator.CanAsync(Context());
+
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(2, audit.Records.Count);
+        Assert.All(audit.Records, record =>
+        {
+            Assert.Equal((WolfAuthSubjectId)"subject-1", record.ActorSubjectId);
+            Assert.Equal("AllowedByDirectPermission", record.Metadata["reason"]);
+            Assert.Equal("policy-7", record.Metadata["policyVersion"]);
+        });
+    }
+
     private static WolfAuthRemoteEvaluator CreateEvaluator(StubHandler handler,
-        string? token = "test-service-token", WolfAuthRemoteScope? scope = null) =>
+        string? token = "test-service-token", WolfAuthRemoteScope? scope = null,
+        WolfAuthRemoteDecisionCache? cache = null) =>
         new(new HttpClient(handler) { BaseAddress = new Uri("https://policy.example.test/") },
-            new WolfAuthRemoteClientOptions { Scope = scope ?? Scope }, new StubTokenProvider(token));
+            new WolfAuthRemoteClientOptions { Scope = scope ?? Scope }, new StubTokenProvider(token), cache);
 
     private static WolfAuthSubject Subject() => new()
     { SubjectId = "subject-1", Provider = "test", ExternalUserId = "subject-1" };
@@ -585,6 +699,18 @@ public sealed class WolfAuthRemoteEvaluatorTests
         /// <inheritdoc />
         public ValueTask<string?> GetBearerTokenAsync(CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(token);
+    }
+
+    private sealed class RecordingDecisionAuditStore : IWolfAuthDecisionAuditStore
+    {
+        public List<WolfAuthAuditRecord> Records { get; } = [];
+
+        public ValueTask AppendDecisionAsync(WolfAuthAuditRecord record,
+            CancellationToken cancellationToken = default)
+        {
+            Records.Add(record);
+            return ValueTask.CompletedTask;
+        }
     }
 
     /// <summary>

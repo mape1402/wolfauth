@@ -13,6 +13,7 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     private readonly HttpClient _client;
     private readonly WolfAuthRemoteClientOptions _options;
     private readonly IWolfAuthRemoteServiceTokenProvider _tokens;
+    private readonly WolfAuthRemoteDecisionCache? _cache;
 
     /// <summary>
     /// Initializes the remote evaluator with host-owned HTTP and credential dependencies.
@@ -20,14 +21,17 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     /// <param name="client">The service HTTP client.</param>
     /// <param name="options">The fixed tenant and environment scope.</param>
     /// <param name="tokens">The service credential provider.</param>
+    /// <param name="cache">The optional versioned decision cache.</param>
     public WolfAuthRemoteEvaluator(
         HttpClient client,
         WolfAuthRemoteClientOptions options,
-        IWolfAuthRemoteServiceTokenProvider tokens)
+        IWolfAuthRemoteServiceTokenProvider tokens,
+        WolfAuthRemoteDecisionCache? cache = null)
     {
         _client = client;
         _options = options;
         _tokens = tokens;
+        _cache = cache;
     }
 
     /// <inheritdoc />
@@ -44,6 +48,12 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
         {
             return Deny(context, WolfAuthEvaluationReason.DeniedInvalidRequest);
         }
+
+        if (_cache?.TryGet(_options.Scope, context, out var cached) == true)
+        {
+            return cached;
+        }
+        var cacheGeneration = _cache?.GetGeneration(_options.Scope);
 
         try
         {
@@ -77,7 +87,9 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
                 return Deny(context, WolfAuthEvaluationReason.DeniedRemoteInvalidResponse);
             }
 
-            return decision!.Result with { PolicyVersion = decision.PolicyVersion };
+            var result = decision!.Result with { PolicyVersion = decision.PolicyVersion };
+            _cache?.Set(_options.Scope, context, result, cacheGeneration);
+            return result;
         }
         catch (Exception exception) when (
             !cancellationToken.IsCancellationRequested &&
@@ -156,6 +168,7 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
             throw new InvalidOperationException("The remote assignment response is invalid.");
         }
 
+        if (result.Result.Succeeded) _cache?.Clear(_options.Scope);
         return result.Result;
     }
 
@@ -183,6 +196,7 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
             throw new InvalidOperationException("The remote removal response is invalid.");
         }
 
+        if (result.Removed) _cache?.Clear(_options.Scope);
         return result.Removed;
     }
 
