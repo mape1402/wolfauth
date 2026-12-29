@@ -56,6 +56,7 @@ public static class WolfAuthServiceCollectionExtensions
         services.TryAddScoped<IWolfAuthCurrentSubjectAccessor, WolfAuthCurrentSubjectAccessor>();
         services.TryAddScoped<IWolfAuthProvisioningService, WolfAuthProvisioningService>();
         services.TryAddScoped<IWolfAuthAdministrationService, WolfAuthAdministrationService>();
+        services.TryAddScoped<IWolfAuthIdentityAuditService, WolfAuthIdentityAuditService>();
         services.TryAddScoped<IWolfAuthAdminEndpointHandler, WolfAuthAdminEndpointHandler>();
         services.TryAddSingleton<WolfAuthLocalStatePageRenderer>();
 

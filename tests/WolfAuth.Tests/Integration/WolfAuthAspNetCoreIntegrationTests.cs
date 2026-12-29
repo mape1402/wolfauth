@@ -484,6 +484,9 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
             "/security/subjects/subject-1/assignments", options);
         var audit = await client.GetFromJsonAsync<WolfAuthAuditRecord[]>(
             "/security/audit/assignments", options);
+        var identityAudit = await client.GetFromJsonAsync<WolfAuthAuditRecord[]>(
+            "/security/audit/identity?take=1", options);
+        var invalidTake = await client.GetAsync("/security/audit/identity?take=101");
 
         Assert.Equal(HttpStatusCode.OK, upsert.StatusCode);
         Assert.Equal("direct-1", Assert.Single(Assert.IsType<WolfAuthAssignment[]>(listed)).AssignmentId);
@@ -491,10 +494,16 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.Empty(Assert.IsType<WolfAuthAssignment[]>(afterRemoval));
         Assert.Contains(Assert.IsType<WolfAuthAuditRecord[]>(audit), record =>
             record.Action == WolfAuthAuditAction.AssignmentUpserted &&
-            record.ActorSubjectId == (WolfAuthSubjectId)"subject-1");
+            record.ActorSubjectId == (WolfAuthSubjectId)"subject-1" &&
+            record.CorrelationId is not null &&
+            record.Metadata["grantKey"] == ContractPermission);
         Assert.Contains(audit!, record =>
             record.Action == WolfAuthAuditAction.AssignmentRemoved &&
-            record.ActorSubjectId == (WolfAuthSubjectId)"subject-1");
+            record.ActorSubjectId == (WolfAuthSubjectId)"subject-1" &&
+            record.CorrelationId is not null);
+        Assert.Equal(WolfAuthAuditAction.AssignmentRemoved,
+            Assert.Single(Assert.IsType<WolfAuthAuditRecord[]>(identityAudit)).Action);
+        Assert.Equal(HttpStatusCode.BadRequest, invalidTake.StatusCode);
     }
 
     /// <summary>

@@ -41,6 +41,11 @@ public sealed record WolfAuthAuditRecord
     public IReadOnlyDictionary<string, string> Metadata { get; init; } = new Dictionary<string, string>();
 
     /// <summary>
+    /// Gets the event correlation identifier stored with the audit metadata.
+    /// </summary>
+    public string? CorrelationId => Metadata.TryGetValue("correlationId", out var value) ? value : null;
+
+    /// <summary>
     /// Gets the audit timestamp.
     /// </summary>
     public DateTimeOffset OccurredAt { get; init; } = DateTimeOffset.UtcNow;

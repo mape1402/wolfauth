@@ -190,9 +190,13 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
             Message = assignment.AssignmentId,
             Metadata = new Dictionary<string, string>
             {
+                ["correlationId"] = Guid.NewGuid().ToString("n"),
                 ["assignmentId"] = assignment.AssignmentId,
                 ["targetKind"] = assignment.TargetKind.ToString(),
-                ["grantKind"] = assignment.GrantKind.ToString()
+                ["grantKind"] = assignment.GrantKind.ToString(),
+                ["grantKey"] = assignment.GrantKind == WolfAuthAssignmentGrantKind.Role
+                    ? assignment.RoleKey?.ToString() ?? string.Empty
+                    : assignment.PermissionKey?.ToString() ?? string.Empty
             }
         }, cancellationToken);
     }

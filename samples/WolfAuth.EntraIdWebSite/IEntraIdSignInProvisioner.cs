@@ -1,4 +1,5 @@
 using System.Security.Claims;
+using WolfAuth;
 
 namespace WolfAuth.EntraIdWebSite;
 
@@ -12,6 +13,6 @@ internal interface IEntraIdSignInProvisioner
     /// </summary>
     /// <param name="principal">The signed-in principal.</param>
     /// <param name="cancellationToken">A token used to cancel the operation.</param>
-    /// <returns>A task that completes when provisioning has finished.</returns>
-    Task ProvisionAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default);
+    /// <returns>The provisioned WolfAuth subject identifier.</returns>
+    Task<WolfAuthSubjectId> ProvisionAsync(ClaimsPrincipal principal, CancellationToken cancellationToken = default);
 }
