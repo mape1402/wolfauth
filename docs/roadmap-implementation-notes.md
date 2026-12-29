@@ -47,7 +47,7 @@ builder.Services.AddWolfAuthEntityFrameworkCore(options => options.UseSqlServer(
 
 The host creates and applies migrations for `WolfAuthDbContext`. WolfAuth uses the selected store for authorization, subjects, assignments, audit, and commits in the same dependency injection scope. If the host omits the provider, resolving the store fails with a configuration error.
 
-With EF Core configured, the existing `GET /wolfauth/subjects/{subjectId}/effective-access` endpoint reads from the selected store when the host uses the default `MapWolfAuthAdminApi` route prefix. Apply the host's administration policy to that route group. Host pages can render the same `WolfAuthEffectiveAccess` snapshot from `IWolfAuthAdministrationService`, as the Entra ID sample dashboard does for its signed-in subject. A provider configuration failure or a policy evaluator error aborts authorization and is handled by the host's error pipeline.
+With EF Core configured, the existing `GET /wolfauth/subjects/{subjectId}/effective-access` endpoint reads from the selected store when the host uses the default `MapWolfAuthAdminApi(adminPolicy)` route prefix. The host must provide its administration policy when mapping that route group. Host pages can render the same `WolfAuthEffectiveAccess` snapshot from `IWolfAuthAdministrationService`, as the Entra ID sample dashboard does for its signed-in subject. A provider configuration failure or a policy evaluator error aborts authorization and is handled by the host's error pipeline.
 
 After the host has registered its own administrator authorization policy, it may opt in to the read-only local-state API and page:
 

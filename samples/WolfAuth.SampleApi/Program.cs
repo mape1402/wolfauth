@@ -59,6 +59,8 @@ internal sealed class Program
                     }
                 ]);
         });
+        builder.Services.AddAuthorization(options =>
+            options.AddPolicy("security-admin", policy => policy.RequireRole("WolfAuthAdmin")));
 
         var app = builder.Build();
         app.UseAuthentication();
@@ -92,7 +94,7 @@ internal sealed class Program
             return Results.Ok(access);
         });
 
-        app.MapWolfAuthAdminApi("/security/wolfauth");
+        app.MapWolfAuthAdminApi("security-admin", "/security/wolfauth");
 
         return app.RunAsync();
     }

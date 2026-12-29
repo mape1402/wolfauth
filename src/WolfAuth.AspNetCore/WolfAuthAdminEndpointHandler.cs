@@ -28,6 +28,20 @@ public sealed class WolfAuthAdminEndpointHandler : IWolfAuthAdminEndpointHandler
     }
 
     /// <inheritdoc />
+    public async Task<IResult> GetSubjectAssignmentsAsync(
+        string subjectId,
+        CancellationToken cancellationToken = default)
+    {
+        var id = new WolfAuthSubjectId(subjectId);
+        if (await _subjectStore.FindSubjectAsync(id, cancellationToken) is null)
+        {
+            return Results.NotFound();
+        }
+
+        return Results.Ok(await _administrationService.GetSubjectAssignmentsAsync(id, cancellationToken));
+    }
+
+    /// <inheritdoc />
     public async Task<IResult> GetEffectiveAccessAsync(
         string subjectId,
         CancellationToken cancellationToken = default)
@@ -53,6 +67,13 @@ public sealed class WolfAuthAdminEndpointHandler : IWolfAuthAdminEndpointHandler
         CancellationToken cancellationToken = default)
     {
         var validation = await _assignmentValidator.ValidateAsync(assignment, cancellationToken);
+        if (validation.IsValid && assignment.TargetKind == WolfAuthAssignmentTargetKind.Subject &&
+            assignment.SubjectId is { } subjectId &&
+            await _subjectStore.FindSubjectAsync(subjectId, cancellationToken) is null)
+        {
+            validation = WolfAuthAssignmentValidationResult.Failure(
+                [$"Subject '{subjectId}' was not found."]);
+        }
         return validation.IsValid ? Results.Ok(validation) : Results.BadRequest(validation);
     }
 
@@ -68,10 +89,12 @@ public sealed class WolfAuthAdminEndpointHandler : IWolfAuthAdminEndpointHandler
     /// <inheritdoc />
     public async Task<IResult> RemoveAssignmentAsync(
         string assignmentId,
+        WolfAuthSubjectId? actorSubjectId = null,
         CancellationToken cancellationToken = default)
     {
         var removed = await _administrationService.RemoveAssignmentAsync(
             assignmentId,
+            actorSubjectId,
             cancellationToken: cancellationToken);
 
         return removed ? Results.NoContent() : Results.NotFound();

@@ -14,36 +14,90 @@ public static class WolfAuthEndpointRouteBuilderExtensions
     /// Maps WolfAuth administration endpoints.
     /// </summary>
     /// <param name="endpoints">The endpoint route builder.</param>
+    /// <param name="adminPolicy">The host-defined administrator policy.</param>
     /// <param name="prefix">The route prefix.</param>
     /// <returns>The created route group.</returns>
     public static RouteGroupBuilder MapWolfAuthAdminApi(
         this IEndpointRouteBuilder endpoints,
+        string adminPolicy,
         string prefix = "/wolfauth")
     {
         ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentException.ThrowIfNullOrWhiteSpace(adminPolicy);
 
-        var group = endpoints.MapGroup(prefix);
+        var group = endpoints.MapGroup(prefix)
+            .RequireAuthorization(adminPolicy)
+            .WithTags("WolfAuth Administration");
+
+        group.MapGet(
+                "/subjects/{subjectId}/assignments",
+                (string subjectId, IWolfAuthAdminEndpointHandler handler, CancellationToken cancellationToken) =>
+                    handler.GetSubjectAssignmentsAsync(subjectId, cancellationToken))
+            .WithName("WolfAuthGetSubjectAssignments")
+            .WithSummary("List a subject's direct role and permission assignments")
+            .Produces<IReadOnlyList<WolfAuthAssignment>>()
+            .Produces(StatusCodes.Status404NotFound);
 
         group.MapGet(
                 "/subjects/{subjectId}/effective-access",
                 (string subjectId, IWolfAuthAdminEndpointHandler handler, CancellationToken cancellationToken) =>
                     handler.GetEffectiveAccessAsync(subjectId, cancellationToken))
-            .WithName("WolfAuthGetEffectiveAccess");
+            .WithName("WolfAuthGetEffectiveAccess")
+            .WithSummary("Inspect a subject's effective access")
+            .Produces<WolfAuthEffectiveAccess>()
+            .Produces(StatusCodes.Status404NotFound);
         group.MapPost(
                 "/assignments/validate",
                 (WolfAuthAssignment assignment, IWolfAuthAdminEndpointHandler handler, CancellationToken cancellationToken) =>
                     handler.ValidateAssignmentAsync(assignment, cancellationToken))
-            .WithName("WolfAuthValidateAssignment");
+            .WithName("WolfAuthValidateAssignment")
+            .WithSummary("Validate an assignment without saving it")
+            .Produces<WolfAuthAssignmentValidationResult>()
+            .Produces<WolfAuthAssignmentValidationResult>(StatusCodes.Status400BadRequest);
         group.MapPost(
                 "/assignments",
-                (WolfAuthAssignmentRequest request, IWolfAuthAdminEndpointHandler handler, CancellationToken cancellationToken) =>
-                    handler.UpsertAssignmentAsync(request, cancellationToken))
-            .WithName("WolfAuthUpsertAssignment");
+                async (WolfAuthAssignmentRequest request, IWolfAuthAdminEndpointHandler handler,
+                    IWolfAuthCurrentSubjectAccessor subjects, CancellationToken cancellationToken) =>
+                {
+                    var actor = await subjects.GetCurrentSubjectAsync(cancellationToken);
+                    return actor is null
+                        ? Results.Forbid()
+                        : await handler.UpsertAssignmentAsync(
+                            request with { ActorSubjectId = actor.SubjectId }, cancellationToken);
+                })
+            .WithName("WolfAuthUpsertAssignment")
+            .WithSummary("Create or replace a role or permission assignment")
+            .Produces<WolfAuthAssignmentOperationResult>()
+            .Produces<WolfAuthAssignmentOperationResult>(StatusCodes.Status400BadRequest)
+            .Produces(StatusCodes.Status403Forbidden);
         group.MapDelete(
                 "/assignments/{assignmentId}",
-                (string assignmentId, IWolfAuthAdminEndpointHandler handler, CancellationToken cancellationToken) =>
-                    handler.RemoveAssignmentAsync(assignmentId, cancellationToken))
-            .WithName("WolfAuthRemoveAssignment");
+                async (string assignmentId, IWolfAuthAdminEndpointHandler handler,
+                    IWolfAuthCurrentSubjectAccessor subjects, CancellationToken cancellationToken) =>
+                {
+                    var actor = await subjects.GetCurrentSubjectAsync(cancellationToken);
+                    return actor is null
+                        ? Results.Forbid()
+                        : await handler.RemoveAssignmentAsync(assignmentId, actor.SubjectId, cancellationToken);
+                })
+            .WithName("WolfAuthRemoveAssignment")
+            .WithSummary("Revoke an assignment")
+            .Produces(StatusCodes.Status204NoContent)
+            .Produces(StatusCodes.Status404NotFound)
+            .Produces(StatusCodes.Status403Forbidden);
+
+        group.MapGet(
+                "/audit/assignments",
+                async (IWolfAuthAuditStore audit, CancellationToken cancellationToken) =>
+                {
+                    var records = await audit.GetRecentAsync(cancellationToken: cancellationToken);
+                    return Results.Ok(records.Where(record =>
+                        record.Action is WolfAuthAuditAction.AssignmentUpserted or
+                            WolfAuthAuditAction.AssignmentRemoved));
+                })
+            .WithName("WolfAuthGetAssignmentAudit")
+            .WithSummary("List recent assignment change audit records")
+            .Produces<IReadOnlyList<WolfAuthAuditRecord>>();
 
         return group;
     }
