@@ -36,6 +36,16 @@ public sealed class WolfAuthDbContext : DbContext
     public DbSet<WolfAuthTeamMembershipEntity> TeamMemberships => Set<WolfAuthTeamMembershipEntity>();
 
     /// <summary>
+    /// Gets persisted permission definitions.
+    /// </summary>
+    public DbSet<WolfAuthPermissionEntity> Permissions => Set<WolfAuthPermissionEntity>();
+
+    /// <summary>
+    /// Gets persisted role definitions.
+    /// </summary>
+    public DbSet<WolfAuthRoleEntity> Roles => Set<WolfAuthRoleEntity>();
+
+    /// <summary>
     /// Gets persisted assignments.
     /// </summary>
     public DbSet<WolfAuthAssignmentEntity> Assignments => Set<WolfAuthAssignmentEntity>();
@@ -88,6 +98,20 @@ public sealed class WolfAuthDbContext : DbContext
             entity.Property(membership => membership.TeamKey).HasMaxLength(200);
             entity.Property(membership => membership.SubjectId).HasMaxLength(200);
             entity.HasIndex(membership => membership.SubjectId);
+        });
+
+        modelBuilder.Entity<WolfAuthPermissionEntity>(entity =>
+        {
+            entity.HasKey(permission => permission.PermissionKey);
+            entity.Property(permission => permission.PermissionKey).HasMaxLength(300);
+            entity.Property(permission => permission.DefinitionJson).IsRequired();
+        });
+
+        modelBuilder.Entity<WolfAuthRoleEntity>(entity =>
+        {
+            entity.HasKey(role => role.RoleKey);
+            entity.Property(role => role.RoleKey).HasMaxLength(200);
+            entity.Property(role => role.DefinitionJson).IsRequired();
         });
 
         modelBuilder.Entity<WolfAuthAuditRecordEntity>(entity =>
