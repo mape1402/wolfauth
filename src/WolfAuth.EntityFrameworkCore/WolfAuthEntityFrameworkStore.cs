@@ -10,6 +10,7 @@ public sealed class WolfAuthEntityFrameworkStore :
     IWolfAuthAuthorizationStore,
     IWolfAuthSubjectStore,
     IWolfAuthAssignmentStore,
+    IWolfAuthTeamStore,
     IWolfAuthAuditStore,
     IWolfAuthUnitOfWork
 {
@@ -167,6 +168,116 @@ public sealed class WolfAuthEntityFrameworkStore :
 
         entity.IsActive = false;
         entity.UpdatedAt = DateTimeOffset.UtcNow;
+        return true;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<WolfAuthTeam?> FindTeamAsync(
+        string teamKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamKey);
+
+        var entity = await _dbContext.Teams.FindAsync([teamKey], cancellationToken);
+        return entity is null
+            ? null
+            : new WolfAuthTeam
+            {
+                TeamKey = entity.TeamKey,
+                DisplayName = entity.DisplayName,
+                IsActive = entity.IsActive
+            };
+    }
+
+    /// <inheritdoc />
+    public async ValueTask UpsertTeamAsync(
+        WolfAuthTeam team,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(team);
+        ArgumentException.ThrowIfNullOrWhiteSpace(team.TeamKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(team.DisplayName);
+
+        var entity = await _dbContext.Teams.FindAsync([team.TeamKey], cancellationToken);
+        if (entity is null)
+        {
+            _dbContext.Teams.Add(new WolfAuthTeamEntity
+            {
+                TeamKey = team.TeamKey,
+                DisplayName = team.DisplayName,
+                IsActive = team.IsActive
+            });
+            return;
+        }
+
+        entity.DisplayName = team.DisplayName;
+        entity.IsActive = team.IsActive;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<WolfAuthTeamMembership>> GetMembershipsAsync(
+        string teamKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamKey);
+
+        var memberships = await _dbContext.TeamMemberships
+            .Where(membership => membership.TeamKey == teamKey)
+            .ToArrayAsync(cancellationToken);
+        return memberships.Select(membership => new WolfAuthTeamMembership
+        {
+            TeamKey = membership.TeamKey,
+            SubjectId = new WolfAuthSubjectId(membership.SubjectId)
+        }).ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask AddMembershipAsync(
+        WolfAuthTeamMembership membership,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(membership);
+        ArgumentException.ThrowIfNullOrWhiteSpace(membership.TeamKey);
+
+        var team = await _dbContext.Teams.FindAsync([membership.TeamKey], cancellationToken);
+        if (team is null || !team.IsActive)
+        {
+            throw new InvalidOperationException("Team membership requires an active team.");
+        }
+
+        var subjectId = membership.SubjectId.ToString();
+        var subject = await _dbContext.Subjects.FindAsync([subjectId], cancellationToken);
+        if (subject is null || !subject.IsActive)
+        {
+            throw new InvalidOperationException("Team membership requires an active subject.");
+        }
+
+        if (await _dbContext.TeamMemberships.FindAsync([membership.TeamKey, subjectId], cancellationToken) is null)
+        {
+            _dbContext.TeamMemberships.Add(new WolfAuthTeamMembershipEntity
+            {
+                TeamKey = membership.TeamKey,
+                SubjectId = subjectId
+            });
+        }
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<bool> RemoveMembershipAsync(
+        string teamKey,
+        WolfAuthSubjectId subjectId,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamKey);
+
+        var entity = await _dbContext.TeamMemberships.FindAsync(
+            [teamKey, subjectId.ToString()], cancellationToken);
+        if (entity is null)
+        {
+            return false;
+        }
+
+        _dbContext.TeamMemberships.Remove(entity);
         return true;
     }
 

@@ -9,6 +9,94 @@ namespace WolfAuth.Tests.EntityFrameworkCore;
 public sealed class WolfAuthEntityFrameworkStoreTests
 {
     /// <summary>
+    /// Verifies local teams and their active subject memberships persist together.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_PersistsTeamMemberships()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        var subject = new WolfAuthSubject
+        {
+            SubjectId = "subject-1",
+            Provider = "test",
+            ExternalUserId = "external-1"
+        };
+        await store.UpsertSubjectAsync(new WolfAuthStoredSubject { Subject = subject });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "operations", DisplayName = "Operations" });
+        await store.CommitAsync();
+
+        await store.AddMembershipAsync(new WolfAuthTeamMembership
+        {
+            TeamKey = "operations",
+            SubjectId = subject.SubjectId
+        });
+        await store.CommitAsync();
+
+        var team = await store.FindTeamAsync("operations");
+        var membership = Assert.Single(await store.GetMembershipsAsync("operations"));
+        Assert.Equal("Operations", team?.DisplayName);
+        Assert.Equal(subject.SubjectId, membership.SubjectId);
+    }
+
+    /// <summary>
+    /// Verifies memberships cannot be created for missing teams or subjects.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_RejectsOrphanMemberships()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        var membership = new WolfAuthTeamMembership
+        {
+            TeamKey = "operations",
+            SubjectId = "missing"
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.AddMembershipAsync(membership));
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "operations", DisplayName = "Operations" });
+        await store.CommitAsync();
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await store.AddMembershipAsync(membership));
+        Assert.Empty(await store.GetMembershipsAsync("operations"));
+    }
+
+    /// <summary>
+    /// Verifies local team updates and membership removal are persisted.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_UpdatesTeamAndRemovesMembership()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertSubjectAsync(new WolfAuthStoredSubject
+        {
+            Subject = new WolfAuthSubject
+            {
+                SubjectId = "subject-1",
+                Provider = "test",
+                ExternalUserId = "external-1"
+            }
+        });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "operations", DisplayName = "Operations" });
+        await store.CommitAsync();
+        await store.AddMembershipAsync(new WolfAuthTeamMembership { TeamKey = "operations", SubjectId = "subject-1" });
+        await store.CommitAsync();
+
+        await store.UpsertTeamAsync(new WolfAuthTeam
+        {
+            TeamKey = "operations",
+            DisplayName = "Ops",
+            IsActive = false
+        });
+        var removed = await store.RemoveMembershipAsync("operations", "subject-1");
+        await store.CommitAsync();
+
+        Assert.True(removed);
+        Assert.False((await store.FindTeamAsync("operations"))?.IsActive);
+        Assert.Empty(await store.GetMembershipsAsync("operations"));
+    }
+
+    /// <summary>
     /// Verifies that the EF Core store persists subjects, assignments, and audit records.
     /// </summary>
     [Fact]

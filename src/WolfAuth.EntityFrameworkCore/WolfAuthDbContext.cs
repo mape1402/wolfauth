@@ -26,6 +26,16 @@ public sealed class WolfAuthDbContext : DbContext
     public DbSet<WolfAuthSubjectEntity> Subjects => Set<WolfAuthSubjectEntity>();
 
     /// <summary>
+    /// Gets persisted teams.
+    /// </summary>
+    public DbSet<WolfAuthTeamEntity> Teams => Set<WolfAuthTeamEntity>();
+
+    /// <summary>
+    /// Gets persisted team memberships.
+    /// </summary>
+    public DbSet<WolfAuthTeamMembershipEntity> TeamMemberships => Set<WolfAuthTeamMembershipEntity>();
+
+    /// <summary>
     /// Gets persisted assignments.
     /// </summary>
     public DbSet<WolfAuthAssignmentEntity> Assignments => Set<WolfAuthAssignmentEntity>();
@@ -63,6 +73,21 @@ public sealed class WolfAuthDbContext : DbContext
             entity.Property(assignment => assignment.ScopeKey).HasMaxLength(300);
             entity.HasIndex(assignment => assignment.SubjectId);
             entity.HasIndex(assignment => assignment.ExternalGroupKey);
+        });
+
+        modelBuilder.Entity<WolfAuthTeamEntity>(entity =>
+        {
+            entity.HasKey(team => team.TeamKey);
+            entity.Property(team => team.TeamKey).HasMaxLength(200);
+            entity.Property(team => team.DisplayName).HasMaxLength(300);
+        });
+
+        modelBuilder.Entity<WolfAuthTeamMembershipEntity>(entity =>
+        {
+            entity.HasKey(membership => new { membership.TeamKey, membership.SubjectId });
+            entity.Property(membership => membership.TeamKey).HasMaxLength(200);
+            entity.Property(membership => membership.SubjectId).HasMaxLength(200);
+            entity.HasIndex(membership => membership.SubjectId);
         });
 
         modelBuilder.Entity<WolfAuthAuditRecordEntity>(entity =>

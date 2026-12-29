@@ -28,12 +28,14 @@ public static class WolfAuthEntityFrameworkServiceCollectionExtensions
         services.RemoveAll<IWolfAuthAuthorizationStore>();
         services.RemoveAll<IWolfAuthSubjectStore>();
         services.RemoveAll<IWolfAuthAssignmentStore>();
+        services.RemoveAll<IWolfAuthTeamStore>();
         services.RemoveAll<IWolfAuthAuditStore>();
         services.RemoveAll<IWolfAuthUnitOfWork>();
 
         services.AddScoped<IWolfAuthAuthorizationStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthSubjectStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthAssignmentStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
+        services.AddScoped<IWolfAuthTeamStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthAuditStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthUnitOfWork>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
 
