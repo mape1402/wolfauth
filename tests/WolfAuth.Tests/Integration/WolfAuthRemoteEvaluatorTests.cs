@@ -870,6 +870,60 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// Cancelling an admitted recovery probe propagates cancellation and permits the next call.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_CancelledRecoveryProbeDoesNotStrandCircuit()
+    {
+        var clock = new TestClock();
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromSeconds(30), clock);
+        var handler = new RecoveryProbeHandler();
+        var evaluator = CreateEvaluator(handler, circuit: circuit);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable,
+            (await evaluator.CanAsync(Context())).Reason);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        using var cancellation = new CancellationTokenSource();
+        var probe = evaluator.CanAsync(Context(), cancellation.Token).AsTask();
+        await handler.ProbeStarted.Task.WaitAsync(TimeSpan.FromSeconds(5));
+
+        cancellation.Cancel();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => probe);
+        var recovered = await evaluator.CanAsync(Context());
+
+        Assert.True(recovered.IsAllowed);
+        Assert.Equal(3, handler.CallCount);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// An unexpected transport exception also releases an admitted recovery probe.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_ExceptionalRecoveryProbeDoesNotStrandCircuit()
+    {
+        var clock = new TestClock();
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromSeconds(30), clock);
+        var calls = 0;
+        var handler = new StubHandler(_ => Task.FromResult(++calls switch
+        {
+            1 => new HttpResponseMessage(HttpStatusCode.ServiceUnavailable),
+            2 => throw new InvalidOperationException("Unexpected transport failure."),
+            _ => JsonResponse(AllowedDecision)
+        }));
+        var evaluator = CreateEvaluator(handler, circuit: circuit);
+        await evaluator.CanAsync(Context());
+        clock.Advance(TimeSpan.FromSeconds(30));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await evaluator.CanAsync(Context()));
+        var recovered = await evaluator.CanAsync(Context());
+
+        Assert.True(recovered.IsAllowed);
+        Assert.Equal(3, handler.CallCount);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
     /// Invalid resilience settings cannot be installed in the shared evaluator.
     /// </summary>
     [Theory]
@@ -1081,5 +1135,36 @@ public sealed class WolfAuthRemoteEvaluatorTests
             await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
             throw new InvalidOperationException("The timeout handler must be cancelled.");
         }
+    }
+
+    private sealed class RecoveryProbeHandler : HttpMessageHandler
+    {
+        public TaskCompletionSource ProbeStarted { get; } =
+            new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int CallCount { get; private set; }
+
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            CallCount++;
+            if (CallCount == 1) return new HttpResponseMessage(HttpStatusCode.ServiceUnavailable);
+            if (CallCount == 2)
+            {
+                ProbeStarted.SetResult();
+                await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            }
+
+            return JsonResponse(AllowedDecision);
+        }
+    }
+
+    private sealed class TestClock : TimeProvider
+    {
+        private DateTimeOffset _now = new(2027, 1, 1, 0, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => _now;
+
+        public void Advance(TimeSpan amount) => _now = _now.Add(amount);
     }
 }

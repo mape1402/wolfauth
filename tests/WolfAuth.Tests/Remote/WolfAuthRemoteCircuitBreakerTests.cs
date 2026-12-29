@@ -96,6 +96,28 @@ public sealed class WolfAuthRemoteCircuitBreakerTests
     }
 
     /// <summary>
+    /// Abandoning a cancelled recovery probe permits a new probe without resetting failures.
+    /// </summary>
+    [Fact]
+    public void Abandon_ReleasesRecoveryProbe()
+    {
+        var clock = new TestClock();
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromSeconds(30), clock);
+        Assert.True(circuit.TryEnter(out var first));
+        circuit.Fail(first);
+        clock.Advance(TimeSpan.FromSeconds(30));
+        Assert.True(circuit.TryEnter(out var probe));
+        Assert.False(circuit.TryEnter(out _));
+
+        circuit.Abandon(probe);
+
+        Assert.Equal(1, circuit.GetStatus().ConsecutiveFailures);
+        Assert.True(circuit.TryEnter(out var retry));
+        circuit.Succeed(retry);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
     /// A late completion from before an outage cannot close a newer open circuit.
     /// </summary>
     [Theory]

@@ -86,6 +86,18 @@ public sealed class WolfAuthRemoteCircuitBreaker
     }
 
     /// <summary>
+    /// Releases an unfinished recovery probe without changing its failure count.
+    /// </summary>
+    /// <param name="generation">The generation returned by TryEnter.</param>
+    public void Abandon(long generation)
+    {
+        lock (_gate)
+        {
+            if (generation == _generation) _probeInFlight = false;
+        }
+    }
+
+    /// <summary>
     /// Gets the state visible to a protected operator endpoint.
     /// </summary>
     /// <returns>The current circuit state and next recovery time.</returns>
