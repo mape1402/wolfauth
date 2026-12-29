@@ -68,9 +68,10 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
             ["scope"] = context.ScopeKey.ToString()
         };
 
-        if (!string.IsNullOrWhiteSpace(context.PolicyVersion))
+        var policyVersion = result.PolicyVersion ?? context.PolicyVersion;
+        if (!string.IsNullOrWhiteSpace(policyVersion))
         {
-            metadata["policyVersion"] = context.PolicyVersion;
+            metadata["policyVersion"] = policyVersion;
         }
 
         if (context.Resource is WolfAuthResourceReference resource)
