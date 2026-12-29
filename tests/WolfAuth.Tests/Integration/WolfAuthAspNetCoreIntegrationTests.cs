@@ -165,6 +165,36 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.Contains("outcome: denied", html, StringComparison.Ordinal);
     }
 
+    /// <summary>
+    /// Verifies the local-state page handles inactive teams and absent optional audit fields.
+    /// </summary>
+    [Fact]
+    public void LocalStatePage_RendersOptionalFieldsSafely()
+    {
+        var snapshot = new WolfAuthLocalStateSnapshot
+        {
+            Subjects = [new WolfAuthStoredSubject
+            {
+                Subject = new WolfAuthSubject
+                { SubjectId = "subject-1", Provider = "test", ExternalUserId = "subject-1" }
+            }],
+            Teams = [new WolfAuthTeam { TeamKey = "old", DisplayName = "Old team", IsActive = false }],
+            Roles = [new WolfAuthRole { Key = "reader", DisplayName = "Reader" }],
+            Permissions = [new WolfAuthPermission { Key = "contracts.view", DisplayName = "View" }],
+            Assignments = [SubjectPermission("grant-1", "subject-1", "contracts.view")],
+            RecentAudit = [new WolfAuthAuditRecord
+            { Action = WolfAuthAuditAction.AuthorizationEvaluated, Succeeded = false }]
+        };
+
+        var html = new WolfAuthLocalStatePageRenderer().Render(snapshot);
+
+        Assert.Contains("Old team (inactive)", html, StringComparison.Ordinal);
+        Assert.Contains("reader — Reader", html, StringComparison.Ordinal);
+        Assert.Contains("contracts.view — View", html, StringComparison.Ordinal);
+        Assert.Contains("grant-1", html, StringComparison.Ordinal);
+        Assert.Contains("outcome: denied", html, StringComparison.Ordinal);
+    }
+
     private const string ContractPermission = "contracts.events.view";
     private const string UnavailablePolicy = "contracts.policy.unavailable";
 
