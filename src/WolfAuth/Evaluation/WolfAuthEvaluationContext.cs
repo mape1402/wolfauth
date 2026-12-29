@@ -52,6 +52,11 @@ public sealed record WolfAuthEvaluationContext
     public object? Resource { get; init; }
 
     /// <summary>
+    /// Gets the typed resource reference when the host supplied one.
+    /// </summary>
+    public WolfAuthResourceReference? ResourceReference => Resource as WolfAuthResourceReference;
+
+    /// <summary>
     /// Gets the host policy version used for a resource decision.
     /// </summary>
     public string? PolicyVersion { get; init; }
@@ -86,6 +91,25 @@ public sealed record WolfAuthEvaluationContext
     }
 
     /// <summary>
+    /// Creates a typed resource permission request without host domain types.
+    /// </summary>
+    /// <param name="subject">The subject being evaluated.</param>
+    /// <param name="permissionKey">The requested action or permission.</param>
+    /// <param name="resource">The typed resource reference.</param>
+    /// <param name="scopeKey">The requested scope, or global when omitted.</param>
+    /// <returns>A resource permission evaluation context.</returns>
+    public static WolfAuthEvaluationContext ForResourcePermission(
+        WolfAuthSubject subject,
+        WolfAuthPermissionKey permissionKey,
+        WolfAuthResourceReference resource,
+        WolfAuthScopeKey? scopeKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ValidateResourceReference(resource);
+        return ForPermission(subject, permissionKey, scopeKey, resource);
+    }
+
+    /// <summary>
     /// Creates a policy evaluation context.
     /// </summary>
     /// <param name="subject">The subject being evaluated.</param>
@@ -107,5 +131,35 @@ public sealed record WolfAuthEvaluationContext
             ScopeKey = scopeKey ?? WolfAuthScopeKey.Global,
             Resource = resource
         };
+    }
+
+    /// <summary>
+    /// Creates a typed resource policy request without host domain types.
+    /// </summary>
+    /// <param name="subject">The subject being evaluated.</param>
+    /// <param name="policyKey">The requested policy.</param>
+    /// <param name="resource">The typed resource reference.</param>
+    /// <param name="scopeKey">The requested scope, or global when omitted.</param>
+    /// <returns>A resource policy evaluation context.</returns>
+    public static WolfAuthEvaluationContext ForResourcePolicy(
+        WolfAuthSubject subject,
+        WolfAuthPolicyKey policyKey,
+        WolfAuthResourceReference resource,
+        WolfAuthScopeKey? scopeKey = null)
+    {
+        ArgumentNullException.ThrowIfNull(resource);
+        ValidateResourceReference(resource);
+        return ForPolicy(subject, policyKey, scopeKey, resource);
+    }
+
+    /// <summary>
+    /// Validates the fields required by a typed resource decision.
+    /// </summary>
+    /// <param name="resource">The host resource reference.</param>
+    private static void ValidateResourceReference(WolfAuthResourceReference resource)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resource.ResourceKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resource.ResourceType);
+        ArgumentException.ThrowIfNullOrWhiteSpace(resource.ResourceId);
     }
 }

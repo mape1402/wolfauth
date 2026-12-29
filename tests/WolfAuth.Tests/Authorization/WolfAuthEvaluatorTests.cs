@@ -319,6 +319,38 @@ public sealed class WolfAuthEvaluatorTests
     }
 
     /// <summary>
+    /// Verifies host policies receive typed resource identity and context attributes.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_PassesTypedResourceToHostPolicy()
+    {
+        var subject = TestSubject("subject-1");
+        var policy = new TestPolicyEvaluator(
+            "events.promote", WolfAuthEvaluationResult.Allow(WolfAuthEvaluationReason.Allowed));
+        var registry = CreateRegistryBuilder().AddPolicy("events.promote").Build();
+        var evaluator = CreateEvaluator(StoreFor(subject).Build(), registry: registry,
+            policyEvaluators: [policy]);
+        var resource = new WolfAuthResourceReference
+        {
+            ResourceKey = "contract:42",
+            ResourceType = "contract",
+            ResourceId = "42",
+            OwnerSubjectId = subject.SubjectId,
+            Attributes = new Dictionary<string, string> { ["state"] = "draft" }
+        };
+
+        var result = await evaluator.CanAsync(
+            WolfAuthEvaluationContext.ForResourcePolicy(subject, "events.promote", resource));
+
+        Assert.True(result.IsAllowed);
+        Assert.Same(resource, policy.LastContext?.ResourceReference);
+        Assert.Equal("contract", policy.LastContext?.ResourceReference?.ResourceType);
+        Assert.Equal("draft", policy.LastContext?.ResourceReference?.Attributes["state"]);
+        Assert.Throws<ArgumentNullException>(() => WolfAuthEvaluationContext.ForResourcePermission(
+            subject, "contracts.events.view", resource with { ResourceId = null }));
+    }
+
+    /// <summary>
     /// Verifies that missing required policy permissions fail with diagnostics.
     /// </summary>
     [Fact]
@@ -703,6 +735,11 @@ public sealed class WolfAuthEvaluatorTests
         public WolfAuthPolicyKey PolicyKey { get; }
 
         /// <summary>
+        /// Gets the most recent host policy evaluation context.
+        /// </summary>
+        public WolfAuthEvaluationContext? LastContext { get; private set; }
+
+        /// <summary>
         /// Returns the configured policy result.
         /// </summary>
         /// <param name="context">The policy evaluation context.</param>
@@ -712,6 +749,7 @@ public sealed class WolfAuthEvaluatorTests
             WolfAuthEvaluationContext context,
             CancellationToken cancellationToken = default)
         {
+            LastContext = context;
             return ValueTask.FromResult(_result);
         }
     }

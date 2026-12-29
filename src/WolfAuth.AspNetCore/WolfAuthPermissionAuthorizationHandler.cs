@@ -1,4 +1,5 @@
 using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Http;
 
 namespace WolfAuth.AspNetCore;
 
@@ -48,11 +49,14 @@ public sealed class WolfAuthPermissionAuthorizationHandler :
             throw new InvalidOperationException("The host must configure a WolfAuth policy version.");
         }
 
+        var resource = context.Resource is HttpContext httpContext
+            ? httpContext.GetWolfAuthResourceReference() ?? context.Resource
+            : context.Resource;
         var result = await _evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
             subject,
             requirement.PermissionKey,
             requirement.ScopeKey,
-            context.Resource) with { PolicyVersion = _options.PolicyVersion });
+            resource) with { PolicyVersion = _options.PolicyVersion });
 
         if (result.IsAllowed)
         {
