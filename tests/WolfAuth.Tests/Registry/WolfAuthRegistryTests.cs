@@ -6,6 +6,46 @@ namespace WolfAuth.Tests.Registry;
 public sealed class WolfAuthRegistryTests
 {
     /// <summary>
+    /// Verifies that a library can publish a stable namespaced and versioned permission.
+    /// </summary>
+    [Fact]
+    public void Builder_ExposesNamespacedPermissionVersion()
+    {
+        var key = WolfAuthPermissionKey.ForCapability("knowl", "contracts", "view");
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission(new WolfAuthPermission { Key = key, Version = 2, IsDeprecated = true })
+            .Build();
+
+        Assert.Equal("knowl.contracts.view", key.ToString());
+        Assert.True(registry.TryGetPermission(key, out var permission));
+        Assert.Equal(2, permission?.Version);
+        Assert.True(permission?.IsDeprecated);
+        Assert.Equal(key, Assert.Single(registry.Permissions).Key);
+    }
+
+    /// <summary>
+    /// Verifies that invalid catalog versions cannot be registered.
+    /// </summary>
+    [Fact]
+    public void Builder_RejectsNonPositivePermissionVersion()
+    {
+        var builder = new WolfAuthPermissionRegistryBuilder();
+
+        Assert.Throws<ArgumentOutOfRangeException>(() =>
+            builder.AddPermission(new WolfAuthPermission { Key = "knowl.contracts.view", Version = 0 }));
+    }
+
+    /// <summary>
+    /// Verifies that namespace segments cannot escape the stable key convention.
+    /// </summary>
+    [Fact]
+    public void PermissionKey_RejectsInvalidCapabilitySegments()
+    {
+        Assert.Throws<ArgumentException>(() => WolfAuthPermissionKey.ForCapability("KnOwl", "contracts", "view"));
+        Assert.Throws<ArgumentException>(() => WolfAuthPermissionKey.ForCapability("knowl", "contracts.admin", "view"));
+    }
+
+    /// <summary>
     /// Verifies that duplicate registrations throw stable registry exceptions.
     /// </summary>
     [Fact]

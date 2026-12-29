@@ -37,6 +37,16 @@ public sealed record WolfAuthPermission
     public required WolfAuthPermissionKey Key { get; init; }
 
     /// <summary>
+    /// Gets the positive definition version; the stable key does not change between versions.
+    /// </summary>
+    public int Version { get; init; } = 1;
+
+    /// <summary>
+    /// Gets whether new assignments should stop using this permission.
+    /// </summary>
+    public bool IsDeprecated { get; init; }
+
+    /// <summary>
     /// Gets the human-readable permission name.
     /// </summary>
     public string? DisplayName { get; init; }

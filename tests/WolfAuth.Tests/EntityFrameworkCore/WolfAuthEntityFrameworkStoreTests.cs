@@ -408,7 +408,9 @@ public sealed class WolfAuthEntityFrameworkStoreTests
         await store.UpsertPermissionAsync(new WolfAuthPermission
         {
             Key = "contracts.view",
-            DisplayName = "View contracts"
+            DisplayName = "View contracts",
+            Version = 2,
+            IsDeprecated = true
         });
         await store.UpsertRoleAsync(new WolfAuthRole
         {
@@ -422,9 +424,28 @@ public sealed class WolfAuthEntityFrameworkStoreTests
         var role = await store.FindRoleAsync("reader");
 
         Assert.Equal("View contracts", permission?.DisplayName);
+        Assert.Equal(2, permission?.Version);
+        Assert.True(permission?.IsDeprecated);
         Assert.Equal("contracts.view", Assert.Single(role!.Permissions).PermissionKey.ToString());
         Assert.Single(await store.GetPermissionsAsync());
         Assert.Single(await store.GetRolesAsync());
+    }
+
+    /// <summary>
+    /// Verifies that the persisted permission catalog rejects a nonpositive version.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_RejectsNonPositivePermissionVersion()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+
+        await Assert.ThrowsAsync<ArgumentOutOfRangeException>(async () =>
+            await store.UpsertPermissionAsync(new WolfAuthPermission
+            {
+                Key = "knowl.contracts.view",
+                Version = 0
+            }));
     }
 
     /// <summary>
