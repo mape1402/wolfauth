@@ -68,7 +68,22 @@ public enum WolfAuthEvaluationReason
     /// <summary>
     /// The request was denied because the evaluation context was invalid.
     /// </summary>
-    DeniedInvalidRequest = 106
+    DeniedInvalidRequest = 106,
+
+    /// <summary>
+    /// The subject does not belong to the resource's owning team.
+    /// </summary>
+    DeniedResourceOwnership = 107,
+
+    /// <summary>
+    /// The subject belongs to the resource's owning team.
+    /// </summary>
+    AllowedByResourceOwner = 7,
+
+    /// <summary>
+    /// An administrator bypassed the resource ownership restriction.
+    /// </summary>
+    AllowedByAdministratorOverride = 8
 }
 
 /// <summary>
