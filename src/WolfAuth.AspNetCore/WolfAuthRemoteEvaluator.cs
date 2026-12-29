@@ -1,3 +1,4 @@
+using System.Net;
 using System.Net.Http.Headers;
 using System.Net.Http.Json;
 using System.Text.Json;
@@ -14,6 +15,7 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     private readonly WolfAuthRemoteClientOptions _options;
     private readonly IWolfAuthRemoteServiceTokenProvider _tokens;
     private readonly WolfAuthRemoteDecisionCache? _cache;
+    private readonly WolfAuthRemoteCircuitBreaker _circuit;
 
     /// <summary>
     /// Initializes the remote evaluator with host-owned HTTP and credential dependencies.
@@ -22,16 +24,20 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     /// <param name="options">The fixed tenant and environment scope.</param>
     /// <param name="tokens">The service credential provider.</param>
     /// <param name="cache">The optional versioned decision cache.</param>
+    /// <param name="circuit">The decision circuit shared by the hosting service.</param>
     public WolfAuthRemoteEvaluator(
         HttpClient client,
         WolfAuthRemoteClientOptions options,
         IWolfAuthRemoteServiceTokenProvider tokens,
-        WolfAuthRemoteDecisionCache? cache = null)
+        WolfAuthRemoteDecisionCache? cache = null,
+        WolfAuthRemoteCircuitBreaker? circuit = null)
     {
         _client = client;
         _options = options;
         _tokens = tokens;
         _cache = cache;
+        _circuit = circuit ?? new WolfAuthRemoteCircuitBreaker(
+            options.CircuitFailureThreshold, options.CircuitOpenDuration);
     }
 
     /// <inheritdoc />
@@ -49,14 +55,14 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
             return Deny(context, WolfAuthEvaluationReason.DeniedInvalidRequest);
         }
 
-        if (_cache?.TryGet(_options.Scope, context, out var cached) == true)
-        {
-            return cached;
-        }
         var cacheGeneration = _cache?.GetGeneration(_options.Scope);
+        var circuitGeneration = 0L;
+        var admitted = false;
 
         try
         {
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            timeout.CancelAfter(_options.DecisionTimeout);
             using var request = await CreateRequestAsync("v1/decisions", new WolfAuthRemoteDecisionRequest
             {
                 Scope = _options.Scope,
@@ -67,36 +73,78 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
                 ScopeKey = context.ScopeKey,
                 ResourceKey = (context.Resource as WolfAuthResourceReference)?.ResourceKey,
                 RequestedPolicyVersion = context.PolicyVersion
-            }, cancellationToken);
+            }, timeout.Token);
             if (request is null)
-            {
                 return Deny(context, WolfAuthEvaluationReason.DeniedRemoteUnavailable);
-            }
+            if (!_circuit.TryEnter(out circuitGeneration))
+                return DegradedOrDeny(context);
+            admitted = true;
 
             using var response = await _client.SendAsync(
-                request, HttpCompletionOption.ResponseHeadersRead, cancellationToken);
+                request, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (!response.IsSuccessStatusCode)
             {
+                if (response.StatusCode is HttpStatusCode.ServiceUnavailable or
+                    HttpStatusCode.GatewayTimeout)
+                {
+                    _circuit.Fail(circuitGeneration);
+                    return DegradedOrDeny(context);
+                }
+
+                _circuit.Succeed(circuitGeneration);
                 return Deny(context, WolfAuthEvaluationReason.DeniedRemoteUnavailable);
             }
 
             var decision = await response.Content.ReadFromJsonAsync<WolfAuthRemoteDecisionResponse>(
-                JsonOptions, cancellationToken);
+                JsonOptions, timeout.Token);
             if (!IsValidResponse(context, decision))
             {
+                _circuit.Succeed(circuitGeneration);
                 return Deny(context, WolfAuthEvaluationReason.DeniedRemoteInvalidResponse);
             }
 
+            if (cacheGeneration is { } captured &&
+                _cache!.GetGeneration(_options.Scope) != captured)
+            {
+                _circuit.Succeed(circuitGeneration);
+                return Deny(context, WolfAuthEvaluationReason.DeniedRemoteInvalidResponse);
+            }
+
+            _circuit.Succeed(circuitGeneration);
             var result = decision!.Result with { PolicyVersion = decision.PolicyVersion };
             _cache?.Set(_options.Scope, context, result, cacheGeneration);
             return result;
         }
+        catch (JsonException)
+        {
+            if (admitted) _circuit.Succeed(circuitGeneration);
+            return Deny(context, WolfAuthEvaluationReason.DeniedRemoteInvalidResponse);
+        }
         catch (Exception exception) when (
             !cancellationToken.IsCancellationRequested &&
-            exception is HttpRequestException or JsonException or TaskCanceledException)
+            exception is HttpRequestException or OperationCanceledException)
         {
-            return Deny(context, WolfAuthEvaluationReason.DeniedRemoteUnavailable);
+            if (!admitted) return Deny(context, WolfAuthEvaluationReason.DeniedRemoteUnavailable);
+            _circuit.Fail(circuitGeneration);
+            return DegradedOrDeny(context);
         }
+    }
+
+    private WolfAuthEvaluationResult DegradedOrDeny(WolfAuthEvaluationContext context)
+    {
+        var policy = context.Kind == WolfAuthEvaluationKind.Permission
+            ? _options.PermissionDegradedPolicy : _options.PolicyDegradedPolicy;
+        if (policy == WolfAuthRemoteDegradedPolicy.UseCachedDecision &&
+            _cache?.TryGet(_options.Scope, context, out var cached) == true && cached.IsAllowed)
+        {
+            return cached with
+            {
+                Reason = WolfAuthEvaluationReason.AllowedByDegradedCache,
+                Diagnostics = ["Remote decision unavailable; an explicitly configured cached decision was used."]
+            };
+        }
+
+        return Deny(context, WolfAuthEvaluationReason.DeniedRemoteUnavailable);
     }
 
     /// <inheritdoc />

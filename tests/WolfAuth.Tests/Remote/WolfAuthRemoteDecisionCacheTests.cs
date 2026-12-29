@@ -205,6 +205,23 @@ public sealed class WolfAuthRemoteDecisionCacheTests
     }
 
     /// <summary>
+    /// Clearing one populated scope leaves another populated tenant untouched.
+    /// </summary>
+    [Fact]
+    public void Clear_PopulatedScopePreservesOtherTenant()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var other = Scope with { TenantKey = "tenant-b" };
+        cache.Set(Scope, Context(), Allowed("policy-1"));
+        cache.Set(other, Context(), Allowed("policy-1"));
+
+        cache.Clear(Scope);
+
+        Assert.False(cache.TryGet(Scope, Context(), out _));
+        Assert.True(cache.TryGet(other, Context(), out _));
+    }
+
+    /// <summary>
     /// Invalidating an empty scope still records its newly active policy version.
     /// </summary>
     [Fact]
