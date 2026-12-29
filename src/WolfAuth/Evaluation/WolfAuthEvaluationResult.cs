@@ -81,6 +81,16 @@ public enum WolfAuthEvaluationReason
     DeniedResourceMismatch = 108,
 
     /// <summary>
+    /// The remote policy service could not be reached or authenticated.
+    /// </summary>
+    DeniedRemoteUnavailable = 109,
+
+    /// <summary>
+    /// The remote policy service returned a decision outside the requested scope or contract.
+    /// </summary>
+    DeniedRemoteInvalidResponse = 110,
+
+    /// <summary>
     /// The subject belongs to the resource's owning team.
     /// </summary>
     AllowedByResourceOwner = 7,
@@ -105,6 +115,11 @@ public sealed record WolfAuthEvaluationResult
     /// Gets the stable reason code for the outcome.
     /// </summary>
     public required WolfAuthEvaluationReason Reason { get; init; }
+
+    /// <summary>
+    /// Gets the policy version that produced the decision when available.
+    /// </summary>
+    public string? PolicyVersion { get; init; }
 
     /// <summary>
     /// Gets an optional human-readable message for diagnostics or UI hints.

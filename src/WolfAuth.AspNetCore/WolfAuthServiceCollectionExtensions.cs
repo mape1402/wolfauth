@@ -11,6 +11,29 @@ namespace WolfAuth.AspNetCore;
 public static class WolfAuthServiceCollectionExtensions
 {
     /// <summary>
+    /// Selects remote evaluation and administration for a service already registered with WolfAuth.
+    /// </summary>
+    /// <param name="services">The service collection after <see cref="AddWolfAuth"/>.</param>
+    /// <param name="options">The fixed tenant and environment scope.</param>
+    /// <returns>The service collection.</returns>
+    public static IServiceCollection AddWolfAuthRemote(
+        this IServiceCollection services,
+        WolfAuthRemoteClientOptions options)
+    {
+        ArgumentNullException.ThrowIfNull(services);
+        ArgumentNullException.ThrowIfNull(options);
+        services.Replace(ServiceDescriptor.Singleton(options));
+        services.AddHttpClient<WolfAuthRemoteEvaluator>();
+        services.Replace(ServiceDescriptor.Scoped<IWolfAuthEvaluator>(serviceProvider =>
+            new WolfAuthAuditingEvaluator(
+                serviceProvider.GetRequiredService<WolfAuthRemoteEvaluator>(),
+                serviceProvider.GetRequiredService<IWolfAuthAuditStore>())));
+        services.Replace(ServiceDescriptor.Scoped<IWolfAuthAdministrationService>(serviceProvider =>
+            serviceProvider.GetRequiredService<WolfAuthRemoteEvaluator>()));
+        return services;
+    }
+
+    /// <summary>
     /// Adds WolfAuth services to an ASP.NET Core application.
     /// </summary>
     /// <param name="services">The service collection.</param>
