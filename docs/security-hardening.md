@@ -42,7 +42,7 @@ Hosts should:
 
 - Keep permission keys stable and descriptive.
 - Treat role and permission assignment changes as privileged operations.
-- Protect `MapWolfAuthAdminApi(...)` behind administrator permissions before exposing it broadly.
+- Supply a host administrator policy when mapping `MapWolfAuthAdminApi(adminPolicy, prefix)`; all administration routes enforce it.
 - Review bootstrap administrator configuration during deployment.
 - Use durable audit storage for production systems.
 - Prefer short cache lifetimes for sensitive applications.

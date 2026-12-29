@@ -343,6 +343,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     {
         using var server = await CreateServerAsync(grantProtectedPermission: true, StorageBackend.EntityFramework);
         using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
         var jsonOptions = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
 
         var access = await client.GetFromJsonAsync<WolfAuthEffectiveAccess>(
@@ -364,6 +365,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     {
         using var server = await CreateServerAsync(grantProtectedPermission, StorageBackend.EntityFramework);
         using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
         var jsonOptions = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
         var access = await client.GetFromJsonAsync<WolfAuthEffectiveAccess>(
             "/security/subjects/subject-1/effective-access", jsonOptions);
@@ -383,6 +385,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     {
         using var server = await CreateServerAsync(grantProtectedPermission: false, StorageBackend.Default);
         using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
         var jsonOptions = server.Services
             .GetRequiredService<IOptions<HttpJsonOptions>>()
             .Value
@@ -402,6 +405,96 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.Equal(HttpStatusCode.OK, validation.StatusCode);
         Assert.Equal(HttpStatusCode.OK, upsert.StatusCode);
         Assert.Equal(HttpStatusCode.NoContent, removal.StatusCode);
+    }
+
+    /// <summary>
+    /// Verifies administrator policy, subject validation, and the direct assignment query contract.
+    /// </summary>
+    [Fact]
+    public async Task AdminApi_RejectsNonAdministratorsAndInvalidTargets()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: false, StorageBackend.Default);
+        using var client = server.CreateClient();
+        var options = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
+        var valid = SubjectPermission("direct-1", "subject-1", ContractPermission);
+
+        var denied = await client.PostAsJsonAsync("/security/assignments",
+            new WolfAuthAssignmentRequest { Assignment = valid }, options);
+        Assert.Equal(HttpStatusCode.Forbidden, denied.StatusCode);
+
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
+        var missingUser = await client.PostAsJsonAsync("/security/assignments",
+            new WolfAuthAssignmentRequest
+            {
+                Assignment = SubjectPermission("missing-user", "unknown", ContractPermission)
+            }, options);
+        var missingRole = await client.PostAsJsonAsync("/security/assignments",
+            new WolfAuthAssignmentRequest
+            {
+                Assignment = new WolfAuthAssignment
+                {
+                    AssignmentId = "missing-role",
+                    TargetKind = WolfAuthAssignmentTargetKind.Subject,
+                    SubjectId = "subject-1",
+                    GrantKind = WolfAuthAssignmentGrantKind.Role,
+                    RoleKey = "unknown"
+                }
+            }, options);
+        var missingPermission = await client.PostAsJsonAsync("/security/assignments",
+            new WolfAuthAssignmentRequest
+            {
+                Assignment = SubjectPermission("missing-permission", "subject-1", "unknown.permission")
+            }, options);
+        var empty = await client.GetFromJsonAsync<WolfAuthAssignment[]>(
+            "/security/subjects/subject-1/assignments", options);
+        var missing = await client.GetAsync("/security/subjects/unknown/assignments");
+
+        Assert.Equal(HttpStatusCode.BadRequest, missingUser.StatusCode);
+        Assert.Contains("not found", await missingUser.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, missingRole.StatusCode);
+        Assert.Contains("not registered", await missingRole.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Equal(HttpStatusCode.BadRequest, missingPermission.StatusCode);
+        Assert.Contains("not registered", await missingPermission.Content.ReadAsStringAsync(), StringComparison.Ordinal);
+        Assert.Empty(Assert.IsType<WolfAuthAssignment[]>(empty));
+        Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
+    }
+
+    /// <summary>
+    /// Verifies assignment mutations and actor audit records survive separate EF Core request scopes.
+    /// </summary>
+    [Fact]
+    public async Task AdminApi_PersistsAssignmentAndAuditTogether()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: false, StorageBackend.EntityFramework);
+        using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
+        var options = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
+        var assignment = SubjectPermission("direct-1", "subject-1", ContractPermission);
+
+        var upsert = await client.PostAsJsonAsync("/security/assignments",
+            new WolfAuthAssignmentRequest
+            {
+                Assignment = assignment,
+                ActorSubjectId = "spoofed"
+            }, options);
+        var listed = await client.GetFromJsonAsync<WolfAuthAssignment[]>(
+            "/security/subjects/subject-1/assignments", options);
+        var removal = await client.DeleteAsync("/security/assignments/direct-1");
+        var afterRemoval = await client.GetFromJsonAsync<WolfAuthAssignment[]>(
+            "/security/subjects/subject-1/assignments", options);
+        var audit = await client.GetFromJsonAsync<WolfAuthAuditRecord[]>(
+            "/security/audit/assignments", options);
+
+        Assert.Equal(HttpStatusCode.OK, upsert.StatusCode);
+        Assert.Equal("direct-1", Assert.Single(Assert.IsType<WolfAuthAssignment[]>(listed)).AssignmentId);
+        Assert.Equal(HttpStatusCode.NoContent, removal.StatusCode);
+        Assert.Empty(Assert.IsType<WolfAuthAssignment[]>(afterRemoval));
+        Assert.Contains(Assert.IsType<WolfAuthAuditRecord[]>(audit), record =>
+            record.Action == WolfAuthAuditAction.AssignmentUpserted &&
+            record.ActorSubjectId == (WolfAuthSubjectId)"subject-1");
+        Assert.Contains(audit!, record =>
+            record.Action == WolfAuthAuditAction.AssignmentRemoved &&
+            record.ActorSubjectId == (WolfAuthSubjectId)"subject-1");
     }
 
     /// <summary>
@@ -474,7 +567,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                     endpoints
                         .MapGet("/policy-protected", () => Results.Ok())
                         .RequireAuthorization(codec.CreatePolicyPolicyName(UnavailablePolicy));
-                    endpoints.MapWolfAuthAdminApi("/security");
+                    endpoints.MapWolfAuthAdminApi("local-admin", "/security");
                     endpoints.MapWolfAuthLocalStateApi("local-admin", "/security/local-state");
                     endpoints.MapWolfAuthResourceDecisionApi("/security/resource-decisions");
                 });

@@ -413,6 +413,7 @@ public sealed class WolfAuthAspNetCoreTests
                 new WolfAuthAssignmentValidator(registry),
                 evaluator,
                 store,
+                store,
                 store));
         var validAssignment = SubjectPermission("assignment-1", subject, "contracts.events.view");
         var invalidAssignment = SubjectPermission("assignment-2", subject, "unknown.permission");
@@ -452,10 +453,11 @@ public sealed class WolfAuthAspNetCoreTests
         builder.Services.AddWolfAuth(wolf => wolf.Registry.AddPermission("contracts.events.view"));
         using var app = builder.Build();
 
-        var group = app.MapWolfAuthAdminApi("/security");
+        var group = app.MapWolfAuthAdminApi("local-admin", "/security");
 
         Assert.NotNull(group);
-        Assert.Throws<ArgumentNullException>(() => WolfAuthEndpointRouteBuilderExtensions.MapWolfAuthAdminApi(null!));
+        Assert.Throws<ArgumentNullException>(() => WolfAuthEndpointRouteBuilderExtensions.MapWolfAuthAdminApi(null!, "local-admin"));
+        Assert.Throws<ArgumentException>(() => app.MapWolfAuthAdminApi(""));
     }
 
     /// <summary>

@@ -6,6 +6,16 @@ namespace WolfAuth;
 public interface IWolfAuthAdministrationService
 {
     /// <summary>
+    /// Lists direct role and permission assignments for a subject.
+    /// </summary>
+    /// <param name="subjectId">The subject identifier.</param>
+    /// <param name="cancellationToken">A token used to cancel the operation.</param>
+    /// <returns>The subject's direct assignments.</returns>
+    ValueTask<IReadOnlyList<WolfAuthAssignment>> GetSubjectAssignmentsAsync(
+        WolfAuthSubjectId subjectId,
+        CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Validates and stores an assignment.
     /// </summary>
     /// <param name="request">The assignment request.</param>

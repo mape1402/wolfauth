@@ -8,6 +8,7 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
     private readonly IWolfAuthAssignmentStore _assignmentStore;
     private readonly IWolfAuthAssignmentValidator _assignmentValidator;
     private readonly IWolfAuthEvaluator _evaluator;
+    private readonly IWolfAuthSubjectStore _subjectStore;
     private readonly IWolfAuthUnitOfWork? _unitOfWork;
     private readonly IWolfAuthAuditStore? _auditStore;
     private readonly IWolfAuthEffectiveAccessCache? _cache;
@@ -18,6 +19,7 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
     /// <param name="assignmentStore">The assignment store.</param>
     /// <param name="assignmentValidator">The assignment validator.</param>
     /// <param name="evaluator">The authorization evaluator.</param>
+    /// <param name="subjectStore">The subject store used to validate user targets.</param>
     /// <param name="unitOfWork">The optional unit of work used to commit changes.</param>
     /// <param name="auditStore">The optional audit store.</param>
     /// <param name="cache">The optional effective access cache.</param>
@@ -25,6 +27,7 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
         IWolfAuthAssignmentStore assignmentStore,
         IWolfAuthAssignmentValidator assignmentValidator,
         IWolfAuthEvaluator evaluator,
+        IWolfAuthSubjectStore subjectStore,
         IWolfAuthUnitOfWork? unitOfWork = null,
         IWolfAuthAuditStore? auditStore = null,
         IWolfAuthEffectiveAccessCache? cache = null)
@@ -32,9 +35,21 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
         _assignmentStore = assignmentStore;
         _assignmentValidator = assignmentValidator;
         _evaluator = evaluator;
+        _subjectStore = subjectStore;
         _unitOfWork = unitOfWork;
         _auditStore = auditStore;
         _cache = cache;
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<WolfAuthAssignment>> GetSubjectAssignmentsAsync(
+        WolfAuthSubjectId subjectId,
+        CancellationToken cancellationToken = default)
+    {
+        var assignments = await _assignmentStore.GetAssignmentsAsync(cancellationToken);
+        return assignments.Where(assignment =>
+            assignment.TargetKind == WolfAuthAssignmentTargetKind.Subject &&
+            assignment.SubjectId == subjectId).ToArray();
     }
 
     /// <inheritdoc />
@@ -45,6 +60,14 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
         ArgumentNullException.ThrowIfNull(request);
 
         var validation = await _assignmentValidator.ValidateAsync(request.Assignment, cancellationToken);
+        if (validation.IsValid &&
+            request.Assignment.TargetKind == WolfAuthAssignmentTargetKind.Subject &&
+            request.Assignment.SubjectId is { } subjectId &&
+            await _subjectStore.FindSubjectAsync(subjectId, cancellationToken) is null)
+        {
+            validation = WolfAuthAssignmentValidationResult.Failure(
+                [$"Subject '{subjectId}' was not found."]);
+        }
         if (!validation.IsValid)
         {
             return new WolfAuthAssignmentOperationResult
@@ -54,14 +77,20 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
             };
         }
 
+        var previous = await _assignmentStore.FindAssignmentAsync(
+            request.Assignment.AssignmentId, cancellationToken);
         await _assignmentStore.UpsertAssignmentAsync(request.Assignment, cancellationToken);
-        await CommitAsync(cancellationToken);
-        InvalidateAffectedSubject(request.Assignment);
         await AuditAssignmentAsync(
             WolfAuthAuditAction.AssignmentUpserted,
             request.Assignment,
             request.ActorSubjectId,
             cancellationToken);
+        await CommitAsync(cancellationToken);
+        if (previous is not null)
+        {
+            InvalidateAffectedSubject(previous);
+        }
+        InvalidateAffectedSubject(request.Assignment);
 
         return new WolfAuthAssignmentOperationResult
         {
@@ -82,16 +111,19 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
             return false;
         }
 
-        await CommitAsync(cancellationToken);
-
         if (assignment is not null)
         {
-            InvalidateAffectedSubject(assignment);
             await AuditAssignmentAsync(
                 WolfAuthAuditAction.AssignmentRemoved,
                 assignment,
                 actorSubjectId,
                 cancellationToken);
+        }
+
+        await CommitAsync(cancellationToken);
+        if (assignment is not null)
+        {
+            InvalidateAffectedSubject(assignment);
         }
 
         return true;

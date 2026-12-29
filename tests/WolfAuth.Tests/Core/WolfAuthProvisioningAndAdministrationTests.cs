@@ -128,6 +128,7 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
             new WolfAuthAssignmentValidator(registry),
             evaluator,
             store,
+            store,
             store);
 
         var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
@@ -163,7 +164,8 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
         var service = new WolfAuthAdministrationService(
             store,
             new WolfAuthAssignmentValidator(registry),
-            TestEvaluator(store, registry));
+            TestEvaluator(store, registry),
+            store);
 
         var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
         {
@@ -189,7 +191,8 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
         var service = new WolfAuthAdministrationService(
             store,
             new WolfAuthAssignmentValidator(registry),
-            TestEvaluator(store, registry));
+            TestEvaluator(store, registry),
+            store);
 
         var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
         {
@@ -226,6 +229,7 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
             store,
             new WolfAuthAssignmentValidator(registry),
             TestEvaluator(store, registry),
+            store,
             store,
             store,
             cache);
@@ -268,6 +272,7 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
             store,
             new WolfAuthAssignmentValidator(registry),
             TestEvaluator(store, registry),
+            store,
             cache: cache);
 
         var removed = await service.RemoveAssignmentAsync("group-assignment");
@@ -291,6 +296,7 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
             store,
             new WolfAuthAssignmentValidator(registry),
             TestEvaluator(store, registry),
+            store,
             cache: cache);
 
         var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
@@ -310,6 +316,42 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
     }
 
     /// <summary>
+    /// Verifies replacing an assignment invalidates both the previous and current subject.
+    /// </summary>
+    [Fact]
+    public async Task UpsertAssignmentAsync_InvalidatesBothSubjects_WhenTargetChanges()
+    {
+        var former = TestSubject("former");
+        var current = TestSubject("current");
+        var store = new WolfAuthInMemoryPersistenceStore(
+            [new WolfAuthStoredSubject { Subject = former }, new WolfAuthStoredSubject { Subject = current }],
+            [SubjectPermission("assignment-1", former, "contracts.events.view")]);
+        var registry = TestRegistry();
+        var cache = new WolfAuthMemoryEffectiveAccessCache();
+        cache.Set(new WolfAuthEffectiveAccess { Subject = former });
+        cache.Set(new WolfAuthEffectiveAccess { Subject = current });
+        var service = new WolfAuthAdministrationService(
+            store,
+            new WolfAuthAssignmentValidator(registry),
+            TestEvaluator(store, registry),
+            store,
+            cache: cache);
+
+        var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
+        {
+            Assignment = SubjectPermission("assignment-1", current, "contracts.events.view")
+        });
+        var formerAssignments = await service.GetSubjectAssignmentsAsync(former.SubjectId);
+        var currentAssignments = await service.GetSubjectAssignmentsAsync(current.SubjectId);
+
+        Assert.True(result.Succeeded);
+        Assert.False(cache.TryGet(former.SubjectId, out _));
+        Assert.False(cache.TryGet(current.SubjectId, out _));
+        Assert.Empty(formerAssignments);
+        Assert.Equal("assignment-1", Assert.Single(currentAssignments).AssignmentId);
+    }
+
+    /// <summary>
     /// Verifies that broad assignments work when no cache is configured.
     /// </summary>
     [Fact]
@@ -320,7 +362,8 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
         var service = new WolfAuthAdministrationService(
             store,
             new WolfAuthAssignmentValidator(registry),
-            TestEvaluator(store, registry));
+            TestEvaluator(store, registry),
+            store);
 
         var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
         {

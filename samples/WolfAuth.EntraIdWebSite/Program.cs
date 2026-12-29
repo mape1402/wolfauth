@@ -89,6 +89,8 @@ internal sealed class Program
                 "Default role assigned by this Entra ID web site sample.",
                 isSystem: true);
         });
+        builder.Services.AddAuthorization(options =>
+            options.AddPolicy("security-admin", policy => policy.RequireRole("WolfAuthAdmin")));
 
         var app = builder.Build();
         app.UseHttpsRedirection();
@@ -129,7 +131,7 @@ internal sealed class Program
             })
             .RequireAuthorization(dashboardPolicyName);
 
-        app.MapWolfAuthAdminApi("/wolfauth");
+        app.MapWolfAuthAdminApi("security-admin", "/wolfauth");
 
         await app.RunAsync();
     }
