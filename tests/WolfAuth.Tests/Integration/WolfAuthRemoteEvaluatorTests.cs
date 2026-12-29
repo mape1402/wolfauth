@@ -80,6 +80,40 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// Verifies policy denials retain the server's deterministic reason and version.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_ReportsScopedPolicyDenial()
+    {
+        const string body = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"subjectId":"subject-1", "policyVersion":"policy-7", "result":{"isAllowed":false,"reason":105,"scopeKey":"global","policyKey":"projects.policy"}}
+            """;
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        var result = await evaluator.CanAsync(WolfAuthEvaluationContext.ForPolicy(
+            Subject(), "projects.policy"));
+
+        Assert.False(result.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedPolicyFailed, result.Reason);
+        Assert.Equal("policy-7", result.PolicyVersion);
+    }
+
+    /// <summary>
+    /// Verifies an inconsistent allow flag and denial reason cannot grant access.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DeniesInconsistentRemoteOutcome()
+    {
+        var body = AllowedDecision.Replace("\"reason\":1", "\"reason\":101", StringComparison.Ordinal);
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.False(result.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, result.Reason);
+    }
+
+    /// <summary>
     /// Verifies remote transport failure cannot grant access.
     /// </summary>
     [Fact]
@@ -132,6 +166,21 @@ public sealed class WolfAuthRemoteEvaluatorTests
 
         Assert.True(access.IsKnownSubject);
         Assert.Equal((WolfAuthSubjectId)"subject-1", access.Subject.SubjectId);
+    }
+
+    /// <summary>
+    /// Verifies a cross-tenant effective-access snapshot is not returned.
+    /// </summary>
+    [Fact]
+    public async Task GetEffectiveAccessAsync_RejectsCrossTenantSnapshot()
+    {
+        const string body = """
+            {"scope":{"tenantKey":"tenant-b","environmentKey":"qa"},"access":{"subject":{"subjectId":"subject-1","provider":"test","externalUserId":"subject-1"},"isKnownSubject":true}}
+            """;
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await evaluator.GetEffectiveAccessAsync(Subject()));
     }
 
     /// <summary>
@@ -211,6 +260,28 @@ public sealed class WolfAuthRemoteEvaluatorTests
             await evaluator.RemoveAssignmentAsync("grant-1"));
 
         Assert.Equal(0, handler.CallCount);
+    }
+
+    /// <summary>
+    /// Verifies remote assignment removal returns only a matching scoped receipt.
+    /// </summary>
+    [Fact]
+    public async Task RemoveAssignmentAsync_RequiresMatchingScopedReceipt()
+    {
+        const string body = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin","assignmentId":"grant-1","removed":true}
+            """;
+        var handler = new StubHandler(request =>
+        {
+            Assert.Equal("/v1/admin/assignments/remove", request.RequestUri?.AbsolutePath);
+            return Task.FromResult(JsonResponse(body));
+        });
+        var evaluator = CreateEvaluator(handler);
+
+        var removed = await evaluator.RemoveAssignmentAsync("grant-1", "admin");
+
+        Assert.True(removed);
+        Assert.Equal(1, handler.CallCount);
     }
 
     /// <summary>
