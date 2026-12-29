@@ -88,6 +88,11 @@ public sealed record WolfAuthAssignment
     public WolfAuthScopeKey ScopeKey { get; init; } = WolfAuthScopeKey.Global;
 
     /// <summary>
+    /// Gets the optional resource key restricting a direct permission assignment.
+    /// </summary>
+    public string? ResourceKey { get; init; }
+
+    /// <summary>
     /// Gets an optional source label for diagnostics and future audit records.
     /// </summary>
     public string? Source { get; init; }

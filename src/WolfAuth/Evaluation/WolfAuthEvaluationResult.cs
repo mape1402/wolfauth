@@ -76,6 +76,11 @@ public enum WolfAuthEvaluationReason
     DeniedResourceOwnership = 107,
 
     /// <summary>
+    /// The subject's grant is restricted to a different resource.
+    /// </summary>
+    DeniedResourceMismatch = 108,
+
+    /// <summary>
     /// The subject belongs to the resource's owning team.
     /// </summary>
     AllowedByResourceOwner = 7,

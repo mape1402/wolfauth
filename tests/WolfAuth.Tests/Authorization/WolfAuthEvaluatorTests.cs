@@ -152,6 +152,29 @@ public sealed class WolfAuthEvaluatorTests
     }
 
     /// <summary>
+    /// Verifies that a resource-limited grant cannot authorize another resource or an unscoped request.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DeniesResourceLimitedGrantOutsideResource()
+    {
+        var subject = TestSubject("subject-1");
+        var store = StoreFor(subject)
+            .AddAssignment(SubjectPermission("a1", subject, "contracts.events.view") with
+            { ResourceKey = "contract:42" })
+            .Build();
+        var evaluator = CreateEvaluator(store);
+
+        var other = await evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
+            subject, "contracts.events.view", resource: new WolfAuthResourceReference { ResourceKey = "contract:43" }));
+        var unspecified = await evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
+            subject, "contracts.events.view"));
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedResourceMismatch, other.Reason);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedResourceMismatch, unspecified.Reason);
+    }
+
+
+    /// <summary>
     /// Verifies that external group mappings grant mapped role permissions.
     /// </summary>
     [Fact]

@@ -119,6 +119,11 @@ public sealed record WolfAuthPermissionGrant
     public WolfAuthScopeKey ScopeKey { get; init; } = WolfAuthScopeKey.Global;
 
     /// <summary>
+    /// Gets the optional resource key to which this grant is restricted.
+    /// </summary>
+    public string? ResourceKey { get; init; }
+
+    /// <summary>
     /// Gets the source that produced the grant.
     /// </summary>
     public WolfAuthGrantSource Source { get; init; } = WolfAuthGrantSource.Direct;

@@ -86,6 +86,7 @@ public sealed class WolfAuthDbContext : DbContext
             entity.Property(assignment => assignment.PermissionKey).HasMaxLength(300);
             entity.Property(assignment => assignment.RoleKey).HasMaxLength(200);
             entity.Property(assignment => assignment.ScopeKey).HasMaxLength(300);
+            entity.Property(assignment => assignment.ResourceKey).HasMaxLength(300);
             entity.HasIndex(assignment => assignment.SubjectId);
             entity.HasIndex(assignment => assignment.ExternalGroupKey);
         });

@@ -65,6 +65,13 @@ public sealed class WolfAuthAssignmentValidator : IWolfAuthAssignmentValidator
     /// <param name="errors">The mutable validation error collection.</param>
     private void ValidateGrant(WolfAuthAssignment assignment, List<string> errors)
     {
+        if (assignment.ResourceKey is not null &&
+            (string.IsNullOrWhiteSpace(assignment.ResourceKey) ||
+             assignment.GrantKind != WolfAuthAssignmentGrantKind.Permission))
+        {
+            errors.Add("ResourceKey requires a nonempty direct permission assignment.");
+        }
+
         if (assignment.GrantKind == WolfAuthAssignmentGrantKind.Permission)
         {
             if (assignment.PermissionKey is not { } permissionKey)
@@ -93,9 +100,15 @@ public sealed class WolfAuthAssignmentValidator : IWolfAuthAssignmentValidator
                 return;
             }
 
-            if (!_registry.TryGetRole(roleKey, out _))
+            if (!_registry.TryGetRole(roleKey, out var role))
             {
                 errors.Add($"Role '{roleKey}' is not registered.");
+            }
+            else if (role is not null && role.Permissions.Any(grant =>
+                _registry.TryGetPermission(grant.PermissionKey, out var permission) &&
+                permission?.IsDeprecated == true))
+            {
+                errors.Add($"Role '{roleKey}' contains a deprecated permission for new assignments.");
             }
         }
     }

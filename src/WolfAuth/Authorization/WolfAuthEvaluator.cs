@@ -107,7 +107,7 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
             };
         }
 
-        var matchingGrant = FindMatchingGrant(effectiveAccess, permissionKey, context.ScopeKey);
+        var matchingGrant = FindMatchingGrant(effectiveAccess, permissionKey, context.ScopeKey, context.Resource);
         if (matchingGrant is not null)
         {
             if (context.Resource is WolfAuthResourceReference resource)
@@ -126,14 +126,17 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
 
         var hasSamePermissionElsewhere = effectiveAccess.Permissions.Any(grant =>
             grant.PermissionKey == permissionKey);
+        var hasMatchingScope = effectiveAccess.Permissions.Any(grant =>
+            grant.PermissionKey == permissionKey &&
+            (grant.ScopeKey == WolfAuthScopeKey.Global || grant.ScopeKey == context.ScopeKey));
 
         return WolfAuthEvaluationResult.Deny(
-            hasSamePermissionElsewhere
-                ? WolfAuthEvaluationReason.DeniedScopeMismatch
-                : WolfAuthEvaluationReason.DeniedMissingPermission,
-            hasSamePermissionElsewhere
-                ? "The subject has the requested permission, but not for the requested scope."
-                : "The subject does not have the requested permission.",
+            hasMatchingScope ? WolfAuthEvaluationReason.DeniedResourceMismatch :
+                hasSamePermissionElsewhere ? WolfAuthEvaluationReason.DeniedScopeMismatch :
+                WolfAuthEvaluationReason.DeniedMissingPermission,
+            hasMatchingScope ? "The subject has the requested permission, but not for the requested resource." :
+                hasSamePermissionElsewhere ? "The subject has the requested permission, but not for the requested scope." :
+                "The subject does not have the requested permission.",
             context.ScopeKey,
             permissionKey) with
         {
@@ -184,7 +187,8 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
 
         if (effectiveAccess.Permissions.Any(grant =>
             grant.RoleKey == WolfAuthRoleKey.Administrator &&
-            (grant.ScopeKey == WolfAuthScopeKey.Global || grant.ScopeKey == context.ScopeKey)))
+            (grant.ScopeKey == WolfAuthScopeKey.Global || grant.ScopeKey == context.ScopeKey) &&
+            (grant.ResourceKey is null || grant.ResourceKey == resource.ResourceKey)))
         {
             return WolfAuthEvaluationResult.Allow(
                 WolfAuthEvaluationReason.AllowedByAdministratorOverride,
@@ -294,15 +298,19 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
     /// <param name="effectiveAccess">The effective access snapshot.</param>
     /// <param name="permissionKey">The requested permission key.</param>
     /// <param name="scopeKey">The requested scope key.</param>
+    /// <param name="resource">The requested resource, when any.</param>
     /// <returns>The matching grant when one exists; otherwise, <c>null</c>.</returns>
     private static WolfAuthPermissionGrant? FindMatchingGrant(
         WolfAuthEffectiveAccess effectiveAccess,
         WolfAuthPermissionKey permissionKey,
-        WolfAuthScopeKey scopeKey)
+        WolfAuthScopeKey scopeKey,
+        object? resource)
     {
         return effectiveAccess.Permissions.FirstOrDefault(grant =>
             grant.PermissionKey == permissionKey &&
-            (grant.ScopeKey == WolfAuthScopeKey.Global || grant.ScopeKey == scopeKey));
+            (grant.ScopeKey == WolfAuthScopeKey.Global || grant.ScopeKey == scopeKey) &&
+            (grant.ResourceKey is null ||
+             resource is WolfAuthResourceReference requested && grant.ResourceKey == requested.ResourceKey));
     }
 
     /// <summary>

@@ -1,0 +1,11 @@
+# WolfAuth permission model (EC-138 draft)
+
+Libraries can create a stable permission key with `WolfAuthPermissionKey.ForCapability(library, capability, action)`, for example `knowl.contracts.view`. Each segment uses lowercase letters, digits and hyphens, and starts with a letter. Existing keys remain valid for compatibility; a host can discover registered definitions through `IWolfAuthPermissionRegistry.Permissions` and export that collection with its version and deprecation metadata.
+
+`WolfAuthPermission.Version` starts at 1 and identifies a definition revision without changing the key or existing assignments. Registry registration and EF persistence reject nonpositive versions. Older EF JSON definitions without a version read as version 1. A deprecated permission remains evaluable for existing assignments, while the assignment validator rejects new direct assignments and new role assignments that contain it. Neither metadata change silently revokes access.
+
+Permission evaluation denies unknown permissions and missing grants. A grant applies when its scope is global or exactly matches the requested scope. A resource-limited grant additionally requires the same resource key; it cannot satisfy a request with no resource. A matching resource grant still passes through the existing active-owner/team-membership check. A scope-matching grant for another resource yields `DeniedResourceMismatch`; a grant only in another scope yields `DeniedScopeMismatch`. The Administrator ownership override follows the same scope and resource restrictions. Authentication remains separate.
+
+The new optional `ResourceKey` on EF assignments requires an additive host-owned column migration before a relational host enables resource-limited assignments. Existing assignments have a null resource key and keep their current behavior. Rollout order: apply and verify the host migration, deploy the new library set, then create restricted assignments. Rollback: disable restricted assignments and restore the previous library set while retaining the additive column and data for a reviewed follow-up migration.
+
+This is a draft source model. Host migration, deployed integration and independent review are not part of this checkpoint.

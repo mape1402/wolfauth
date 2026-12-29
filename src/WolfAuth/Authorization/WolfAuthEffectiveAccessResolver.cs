@@ -108,6 +108,7 @@ public sealed class WolfAuthEffectiveAccessResolver : IWolfAuthEffectiveAccessRe
             {
                 PermissionKey = permissionKey,
                 ScopeKey = assignment.ScopeKey,
+                ResourceKey = assignment.ResourceKey,
                 Source = source,
                 ExternalGroupKey = assignment.ExternalGroupKey
             });
@@ -160,6 +161,7 @@ public sealed class WolfAuthEffectiveAccessResolver : IWolfAuthEffectiveAccessRe
                 ScopeKey = permission.ScopeKey == WolfAuthScopeKey.Global
                     ? assignmentScopeKey
                     : permission.ScopeKey,
+                ResourceKey = permission.ResourceKey,
                 Source = source,
                 RoleKey = roleKey,
                 ExternalGroupKey = externalGroupKey
