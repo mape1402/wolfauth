@@ -22,12 +22,17 @@ public static class WolfAuthServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.DecisionCacheTimeToLive is { } lifetime)
+        {
+            services.TryAddSingleton(new WolfAuthRemoteDecisionCache(lifetime));
+        }
         services.Replace(ServiceDescriptor.Singleton(options));
         services.AddHttpClient<WolfAuthRemoteEvaluator>();
         services.Replace(ServiceDescriptor.Scoped<IWolfAuthEvaluator>(serviceProvider =>
             new WolfAuthAuditingEvaluator(
                 serviceProvider.GetRequiredService<WolfAuthRemoteEvaluator>(),
-                serviceProvider.GetRequiredService<IWolfAuthAuditStore>())));
+                serviceProvider.GetRequiredService<IWolfAuthAuditStore>(),
+                serviceProvider.GetService<IWolfAuthDecisionAuditStore>())));
         services.Replace(ServiceDescriptor.Scoped<IWolfAuthAdministrationService>(serviceProvider =>
             serviceProvider.GetRequiredService<WolfAuthRemoteEvaluator>()));
         return services;

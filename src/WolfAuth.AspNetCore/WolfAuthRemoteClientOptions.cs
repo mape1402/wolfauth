@@ -9,4 +9,9 @@ public sealed record WolfAuthRemoteClientOptions
     /// Gets the tenant and environment scope of this service.
     /// </summary>
     public required WolfAuthRemoteScope Scope { get; init; }
+
+    /// <summary>
+    /// Gets the optional lifetime for versioned remote decision caching.
+    /// </summary>
+    public TimeSpan? DecisionCacheTimeToLive { get; init; }
 }
