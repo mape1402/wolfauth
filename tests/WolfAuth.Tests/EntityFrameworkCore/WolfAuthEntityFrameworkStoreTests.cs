@@ -9,6 +9,69 @@ namespace WolfAuth.Tests.EntityFrameworkCore;
 public sealed class WolfAuthEntityFrameworkStoreTests
 {
     /// <summary>
+    /// Verifies initial ownership and transfer persist with actor and decision audit.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_TransfersResourceOwnershipWithAudit()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "alpha", DisplayName = "Alpha" });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "beta", DisplayName = "Beta" });
+        await store.CommitAsync();
+
+        await store.CreateOwnershipAsync(
+            new WolfAuthResourceOwnership { ResourceKey = "project:42", TeamKey = "alpha" },
+            "actor-1", "Initial assignment", "policy-1");
+        await store.CommitAsync();
+        await store.TransferOwnershipAsync("project:42", "alpha", "beta", "actor-2",
+            "Team handoff", "policy-2");
+        await store.CommitAsync();
+
+        Assert.Equal("beta", (await store.FindOwnershipAsync("project:42"))?.TeamKey);
+        var audit = await store.GetRecentAsync();
+        var created = Assert.Single(audit, record => record.Action == WolfAuthAuditAction.ResourceOwnershipCreated);
+        var transferred = Assert.Single(audit, record => record.Action == WolfAuthAuditAction.ResourceOwnershipTransferred);
+        Assert.Equal("actor-1", created.ActorSubjectId?.ToString());
+        Assert.Equal("actor-2", transferred.ActorSubjectId?.ToString());
+        Assert.Equal("alpha", transferred.Metadata["previousTeamKey"]);
+        Assert.Equal("beta", transferred.Metadata["newTeamKey"]);
+        Assert.Equal("Team handoff", transferred.Metadata["reason"]);
+        Assert.Equal("policy-2", transferred.Metadata["policyVersion"]);
+    }
+
+    /// <summary>
+    /// Verifies missing or stale teams cannot create or transfer ownership.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_RejectsInvalidOwnershipChanges()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "alpha", DisplayName = "Alpha" });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "inactive", DisplayName = "Inactive", IsActive = false });
+        await store.CommitAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.CreateOwnershipAsync(new WolfAuthResourceOwnership
+            { ResourceKey = "project:42", TeamKey = "missing" }, "actor", "reason", "policy-1"));
+        await store.CreateOwnershipAsync(new WolfAuthResourceOwnership
+        { ResourceKey = "project:42", TeamKey = "alpha" }, "actor", "reason", "policy-1");
+        await store.CommitAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.TransferOwnershipAsync("project:42", "stale", "inactive", "actor", "reason", "policy-1"));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.TransferOwnershipAsync("project:42", "alpha", "inactive", "actor", "reason", "policy-1"));
+        await Assert.ThrowsAsync<ArgumentException>(async () =>
+            await store.TransferOwnershipAsync("project:42", "alpha", "inactive", "actor", "", "policy-1"));
+
+        Assert.Equal("alpha", (await store.FindOwnershipAsync("project:42"))?.TeamKey);
+        Assert.DoesNotContain(await store.GetRecentAsync(),
+            record => record.Action == WolfAuthAuditAction.ResourceOwnershipTransferred);
+    }
+
+    /// <summary>
     /// Verifies local teams and their active subject memberships persist together.
     /// </summary>
     [Fact]

@@ -12,6 +12,7 @@ public sealed class WolfAuthEntityFrameworkStore :
     IWolfAuthAssignmentStore,
     IWolfAuthTeamStore,
     IWolfAuthCatalogStore,
+    IWolfAuthResourceOwnershipStore,
     IWolfAuthAuditStore,
     IWolfAuthUnitOfWork
 {
@@ -362,6 +363,108 @@ public sealed class WolfAuthEntityFrameworkStore :
         }
 
         entity.DefinitionJson = SerializeRole(role);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<WolfAuthResourceOwnership?> FindOwnershipAsync(
+        string resourceKey,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceKey);
+        var entity = await _dbContext.ResourceOwnerships.FindAsync([resourceKey], cancellationToken);
+        return entity is null
+            ? null
+            : new WolfAuthResourceOwnership { ResourceKey = entity.ResourceKey, TeamKey = entity.TeamKey };
+    }
+
+    /// <inheritdoc />
+    public async ValueTask CreateOwnershipAsync(
+        WolfAuthResourceOwnership ownership,
+        WolfAuthSubjectId actorSubjectId,
+        string reason,
+        string policyVersion,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(ownership);
+        ValidateOwnershipChange(ownership.ResourceKey, ownership.TeamKey, actorSubjectId, reason, policyVersion);
+        await RequireActiveTeamAsync(ownership.TeamKey, cancellationToken);
+
+        if (await _dbContext.ResourceOwnerships.FindAsync([ownership.ResourceKey], cancellationToken) is not null)
+        {
+            throw new InvalidOperationException("The resource already has an owner.");
+        }
+
+        _dbContext.ResourceOwnerships.Add(new WolfAuthResourceOwnershipEntity
+        {
+            ResourceKey = ownership.ResourceKey,
+            TeamKey = ownership.TeamKey
+        });
+        StageOwnershipAudit(WolfAuthAuditAction.ResourceOwnershipCreated, ownership.ResourceKey,
+            null, ownership.TeamKey, actorSubjectId, reason, policyVersion);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask TransferOwnershipAsync(
+        string resourceKey,
+        string expectedTeamKey,
+        string newTeamKey,
+        WolfAuthSubjectId actorSubjectId,
+        string reason,
+        string policyVersion,
+        CancellationToken cancellationToken = default)
+    {
+        ValidateOwnershipChange(resourceKey, newTeamKey, actorSubjectId, reason, policyVersion);
+        ArgumentException.ThrowIfNullOrWhiteSpace(expectedTeamKey);
+        var entity = await _dbContext.ResourceOwnerships.FindAsync([resourceKey], cancellationToken);
+        if (entity is null || entity.TeamKey != expectedTeamKey || entity.TeamKey == newTeamKey)
+        {
+            throw new InvalidOperationException("The resource owner does not match the expected team.");
+        }
+
+        await RequireActiveTeamAsync(newTeamKey, cancellationToken);
+        entity.TeamKey = newTeamKey;
+        StageOwnershipAudit(WolfAuthAuditAction.ResourceOwnershipTransferred, resourceKey,
+            expectedTeamKey, newTeamKey, actorSubjectId, reason, policyVersion);
+    }
+
+    private async ValueTask RequireActiveTeamAsync(string teamKey, CancellationToken cancellationToken)
+    {
+        var team = await _dbContext.Teams.FindAsync([teamKey], cancellationToken);
+        if (team is null || !team.IsActive)
+        {
+            throw new InvalidOperationException("Resource ownership requires an active team.");
+        }
+    }
+
+    private static void ValidateOwnershipChange(
+        string resourceKey, string teamKey, WolfAuthSubjectId actorSubjectId,
+        string reason, string policyVersion)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(resourceKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(teamKey);
+        ArgumentException.ThrowIfNullOrWhiteSpace(actorSubjectId.ToString());
+        ArgumentException.ThrowIfNullOrWhiteSpace(reason);
+        ArgumentException.ThrowIfNullOrWhiteSpace(policyVersion);
+    }
+
+    private void StageOwnershipAudit(
+        WolfAuthAuditAction action, string resourceKey, string? previousTeamKey,
+        string newTeamKey, WolfAuthSubjectId actorSubjectId, string reason, string policyVersion)
+    {
+        _dbContext.AuditRecords.Add(ToEntity(new WolfAuthAuditRecord
+        {
+            Action = action,
+            ActorSubjectId = actorSubjectId,
+            Message = resourceKey,
+            Metadata = new Dictionary<string, string>
+            {
+                ["resourceKey"] = resourceKey,
+                ["previousTeamKey"] = previousTeamKey ?? string.Empty,
+                ["newTeamKey"] = newTeamKey,
+                ["reason"] = reason,
+                ["policyVersion"] = policyVersion
+            }
+        }));
     }
 
     /// <inheritdoc />
