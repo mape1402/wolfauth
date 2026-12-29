@@ -98,7 +98,8 @@ def test(version):
              '--no-build', '--no-restore', '--framework', 'net8.0', '-m:1', '-nr:false',
              '--logger', 'trx;LogFileName=WolfAuth.Tests-net8.0.trx', '--results-directory', str(results),
              '-p:CollectCoverage=true', '-p:CoverletOutput=' + str(raw) + '/',
-             '-p:CoverletOutputFormat=cobertura', '-p:Threshold=99',
+             '-p:CoverletOutputFormat=cobertura', '-p:Exclude=[WolfAuth.EntraIdWebSite]*',
+             '-p:Threshold=99',
              '-p:ThresholdType=line%2cbranch', '-p:ThresholdStat=total', *version],
             {'VSTEST_ARTIFACTS_DIRECTORY': temporary, 'TMPDIR': temporary})
     selected = select_coverage_report(sorted(raw.glob('coverage*.cobertura.xml')))

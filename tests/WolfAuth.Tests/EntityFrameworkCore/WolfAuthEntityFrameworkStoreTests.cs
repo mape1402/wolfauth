@@ -130,6 +130,82 @@ public sealed class WolfAuthEntityFrameworkStoreTests
     }
 
     /// <summary>
+    /// Verifies missing local directory entries are reported without creating memberships.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_ReportsMissingTeamAndMembership()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+
+        Assert.Null(await store.FindTeamAsync("missing"));
+        Assert.False(await store.RemoveMembershipAsync("missing", "subject-1"));
+    }
+
+    /// <summary>
+    /// Verifies an existing owner cannot be replaced by another initial assignment.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_RejectsDuplicateInitialOwner()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "ops", DisplayName = "Operations" });
+        await store.CommitAsync();
+        var ownership = new WolfAuthResourceOwnership { ResourceKey = "project:42", TeamKey = "ops" };
+        await store.CreateOwnershipAsync(ownership, "actor", "Initial assignment", "policy-1");
+        await store.CommitAsync();
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.CreateOwnershipAsync(ownership, "actor", "Duplicate", "policy-1"));
+    }
+
+    /// <summary>
+    /// Verifies empty persisted catalog documents fail instead of producing incomplete definitions.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_RejectsNullCatalogDocuments()
+    {
+        await using var dbContext = CreateContext();
+        dbContext.Permissions.Add(new WolfAuthPermissionEntity
+        { PermissionKey = "contracts.view", DefinitionJson = "null" });
+        dbContext.Roles.Add(new WolfAuthRoleEntity
+        { RoleKey = "reader", DefinitionJson = "null" });
+        await dbContext.SaveChangesAsync();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.FindPermissionAsync("contracts.view"));
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.FindRoleAsync("reader"));
+    }
+
+    /// <summary>
+    /// Verifies optional role and external-group grant keys round-trip through the persisted catalog.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_PersistsGrantSourceKeys()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertRoleAsync(new WolfAuthRole
+        {
+            Key = "reader",
+            Permissions = [new WolfAuthPermissionGrant
+            {
+                PermissionKey = "contracts.view",
+                RoleKey = "reader",
+                ExternalGroupKey = "reviewers"
+            }]
+        });
+        await store.CommitAsync();
+
+        var grant = Assert.Single((await store.FindRoleAsync("reader"))!.Permissions);
+        Assert.Equal("reader", grant.RoleKey?.ToString());
+        Assert.Equal("reviewers", grant.ExternalGroupKey?.ToString());
+    }
+
+    /// <summary>
     /// Verifies the local-state reader exposes each persisted collection after commit.
     /// </summary>
     [Fact]
