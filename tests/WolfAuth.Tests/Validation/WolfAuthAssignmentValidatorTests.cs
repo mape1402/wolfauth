@@ -30,6 +30,55 @@ public sealed class WolfAuthAssignmentValidatorTests
     }
 
     /// <summary>
+    /// Verifies that a role containing a deprecated permission cannot receive new assignments.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_RejectsRoleContainingDeprecatedPermission()
+    {
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission(new WolfAuthPermission { Key = "knowl.contracts.view", IsDeprecated = true })
+            .AddRole("reader", role => role.AddPermission("knowl.contracts.view"))
+            .Build();
+        var validator = new WolfAuthAssignmentValidator(registry);
+
+        var result = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1",
+            GrantKind = WolfAuthAssignmentGrantKind.Role,
+            RoleKey = "reader"
+        });
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, error => error.Contains("deprecated", StringComparison.Ordinal));
+    }
+
+
+    /// <summary>
+    /// Verifies that resource restrictions require a direct permission grant.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_RejectsResourceRestrictionOnRoleAssignment()
+    {
+        var validator = new WolfAuthAssignmentValidator(Registry());
+
+        var result = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1",
+            GrantKind = WolfAuthAssignmentGrantKind.Role,
+            RoleKey = "reader",
+            ResourceKey = "contract:42"
+        });
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, error => error.Contains("ResourceKey", StringComparison.Ordinal));
+    }
+
+
+    /// <summary>
     /// Verifies that a valid direct permission assignment succeeds.
     /// </summary>
     [Fact]

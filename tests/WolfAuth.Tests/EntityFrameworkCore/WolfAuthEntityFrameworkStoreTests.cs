@@ -9,6 +9,54 @@ namespace WolfAuth.Tests.EntityFrameworkCore;
 public sealed class WolfAuthEntityFrameworkStoreTests
 {
     /// <summary>
+    /// Verifies that a resource-limited administrator role does not override another resource's owner.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_ResourceLimitedAdminCannotOverrideOtherResource()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission("projects.edit")
+            .AddRole(WolfAuthRoleKey.Administrator, role =>
+                role.AddPermission("projects.edit", resourceKey: "project:42"))
+            .Build();
+        var subject = new WolfAuthSubject
+        { SubjectId = "admin", Provider = "test", ExternalUserId = "admin" };
+        await store.UpsertSubjectAsync(new WolfAuthStoredSubject { Subject = subject });
+        await store.UpsertAssignmentAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "admin-role",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = subject.SubjectId,
+            GrantKind = WolfAuthAssignmentGrantKind.Role,
+            RoleKey = WolfAuthRoleKey.Administrator
+        });
+        await store.UpsertAssignmentAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "direct-permission",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = subject.SubjectId,
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "projects.edit"
+        });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "team-a", DisplayName = "Team A" });
+        await store.CommitAsync();
+        await store.CreateOwnershipAsync(new WolfAuthResourceOwnership
+        { ResourceKey = "project:43", TeamKey = "team-a" }, "admin", "Initial owner", "policy-1");
+        await store.CommitAsync();
+        var evaluator = new WolfAuthEvaluator(registry,
+            new WolfAuthEffectiveAccessResolver(store, registry),
+            ownershipStore: store, teamStore: store);
+
+        var result = await evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
+            subject, "projects.edit", resource: new WolfAuthResourceReference { ResourceKey = "project:43" })
+            with { PolicyVersion = "policy-1" });
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedResourceOwnership, result.Reason);
+    }
+
+    /// <summary>
     /// Verifies resource decisions require permission and ownership, with an audited administrator override.
     /// </summary>
     [Fact]
@@ -38,7 +86,8 @@ public sealed class WolfAuthEntityFrameworkStoreTests
                 TargetKind = WolfAuthAssignmentTargetKind.Subject,
                 SubjectId = subjectId,
                 GrantKind = WolfAuthAssignmentGrantKind.Permission,
-                PermissionKey = "projects.edit"
+                PermissionKey = "projects.edit",
+                ResourceKey = subjectId == "owner" ? "project:42" : null
             });
         }
 
@@ -75,6 +124,7 @@ public sealed class WolfAuthEntityFrameworkStoreTests
         await store.CommitAsync();
 
         Assert.Equal(WolfAuthEvaluationReason.AllowedByResourceOwner, owner.Reason);
+        Assert.Equal("project:42", (await store.FindAssignmentAsync("permission-owner"))?.ResourceKey);
         Assert.Equal(WolfAuthEvaluationReason.DeniedResourceOwnership, outsider.Reason);
         Assert.False(outsider.IsAllowed);
         Assert.Equal(WolfAuthEvaluationReason.AllowedByAdministratorOverride, admin.Reason);
@@ -416,7 +466,7 @@ public sealed class WolfAuthEntityFrameworkStoreTests
         {
             Key = "reader",
             DisplayName = "Reader",
-            Permissions = [new WolfAuthPermissionGrant { PermissionKey = "contracts.view" }]
+            Permissions = [new WolfAuthPermissionGrant { PermissionKey = "contracts.view", ResourceKey = "contract:42" }]
         });
         await store.CommitAsync();
 
@@ -427,6 +477,7 @@ public sealed class WolfAuthEntityFrameworkStoreTests
         Assert.Equal(2, permission?.Version);
         Assert.True(permission?.IsDeprecated);
         Assert.Equal("contracts.view", Assert.Single(role!.Permissions).PermissionKey.ToString());
+        Assert.Equal("contract:42", Assert.Single(role.Permissions).ResourceKey);
         Assert.Single(await store.GetPermissionsAsync());
         Assert.Single(await store.GetRolesAsync());
     }

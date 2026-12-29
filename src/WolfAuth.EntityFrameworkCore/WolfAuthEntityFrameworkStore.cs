@@ -634,6 +634,7 @@ public sealed class WolfAuthEntityFrameworkStore :
             ScopeKey = string.IsNullOrWhiteSpace(entity.ScopeKey)
                 ? WolfAuthScopeKey.Global
                 : new WolfAuthScopeKey(entity.ScopeKey),
+            ResourceKey = entity.ResourceKey,
             Source = entity.Source
         };
     }
@@ -665,6 +666,7 @@ public sealed class WolfAuthEntityFrameworkStore :
         entity.PermissionKey = assignment.PermissionKey?.ToString();
         entity.RoleKey = assignment.RoleKey?.ToString();
         entity.ScopeKey = assignment.ScopeKey.ToString();
+        entity.ResourceKey = assignment.ResourceKey;
         entity.Source = assignment.Source;
     }
 
@@ -773,6 +775,7 @@ public sealed class WolfAuthEntityFrameworkStore :
             {
                 PermissionKey = grant.PermissionKey.ToString(),
                 ScopeKey = grant.ScopeKey.ToString(),
+                ResourceKey = grant.ResourceKey,
                 Source = grant.Source,
                 RoleKey = grant.RoleKey?.ToString(),
                 ExternalGroupKey = grant.ExternalGroupKey?.ToString()
@@ -799,6 +802,7 @@ public sealed class WolfAuthEntityFrameworkStore :
             {
                 PermissionKey = new WolfAuthPermissionKey(grant.PermissionKey),
                 ScopeKey = new WolfAuthScopeKey(grant.ScopeKey),
+                ResourceKey = grant.ResourceKey,
                 Source = grant.Source,
                 RoleKey = string.IsNullOrWhiteSpace(grant.RoleKey)
                     ? (WolfAuthRoleKey?)null
@@ -833,6 +837,7 @@ public sealed class WolfAuthEntityFrameworkStore :
     {
         public string PermissionKey { get; set; } = string.Empty;
         public string ScopeKey { get; set; } = string.Empty;
+        public string? ResourceKey { get; set; }
         public WolfAuthGrantSource Source { get; set; }
         public string? RoleKey { get; set; }
         public string? ExternalGroupKey { get; set; }

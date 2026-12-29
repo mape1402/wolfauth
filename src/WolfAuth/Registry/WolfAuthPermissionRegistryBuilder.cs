@@ -197,13 +197,15 @@ public sealed class WolfAuthRoleBuilder
     /// </summary>
     /// <param name="permissionKey">The permission key to grant.</param>
     /// <param name="scopeKey">The scope where the grant applies, or global when omitted.</param>
+    /// <param name="resourceKey">The optional resource key to which the grant is restricted.</param>
     /// <returns>The current role builder.</returns>
-    public WolfAuthRoleBuilder AddPermission(WolfAuthPermissionKey permissionKey, WolfAuthScopeKey? scopeKey = null)
+    public WolfAuthRoleBuilder AddPermission(WolfAuthPermissionKey permissionKey, WolfAuthScopeKey? scopeKey = null, string? resourceKey = null)
     {
         _permissions.Add(new WolfAuthPermissionGrant
         {
             PermissionKey = permissionKey,
             ScopeKey = scopeKey ?? WolfAuthScopeKey.Global,
+            ResourceKey = resourceKey,
             Source = WolfAuthGrantSource.Role,
             RoleKey = Key
         });

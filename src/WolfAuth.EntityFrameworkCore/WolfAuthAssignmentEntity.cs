@@ -46,6 +46,11 @@ public sealed class WolfAuthAssignmentEntity
     public string ScopeKey { get; set; } = WolfAuthScopeKey.Global.ToString();
 
     /// <summary>
+    /// Gets or sets the optional resource key restricting this assignment.
+    /// </summary>
+    public string? ResourceKey { get; set; }
+
+    /// <summary>
     /// Gets or sets the optional source label.
     /// </summary>
     public string? Source { get; set; }
