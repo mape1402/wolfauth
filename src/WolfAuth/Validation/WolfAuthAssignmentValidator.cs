@@ -84,7 +84,11 @@ public sealed class WolfAuthAssignmentValidator : IWolfAuthAssignmentValidator
             {
                 errors.Add($"Permission '{permissionKey}' is not registered.");
             }
-            else if (permission?.IsDeprecated == true)
+            else if (permission is null)
+            {
+                errors.Add($"Permission '{permissionKey}' has no definition.");
+            }
+            else if (permission.IsDeprecated)
             {
                 errors.Add($"Permission '{permissionKey}' is deprecated for new assignments.");
             }
@@ -104,11 +108,15 @@ public sealed class WolfAuthAssignmentValidator : IWolfAuthAssignmentValidator
             {
                 errors.Add($"Role '{roleKey}' is not registered.");
             }
-            else if (role is not null && role.Permissions.Any(grant =>
-                _registry.TryGetPermission(grant.PermissionKey, out var permission) &&
-                permission?.IsDeprecated == true))
+            else if (role is null)
             {
-                errors.Add($"Role '{roleKey}' contains a deprecated permission for new assignments.");
+                errors.Add($"Role '{roleKey}' has no definition.");
+            }
+            else if (role.Permissions.Any(grant =>
+                !_registry.TryGetPermission(grant.PermissionKey, out var permission) ||
+                permission is null || permission.IsDeprecated))
+            {
+                errors.Add($"Role '{roleKey}' contains an unregistered or deprecated permission for new assignments.");
             }
         }
     }
