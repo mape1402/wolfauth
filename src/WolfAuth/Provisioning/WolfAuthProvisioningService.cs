@@ -62,7 +62,6 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
         };
 
         await _subjectStore.UpsertSubjectAsync(storedSubject, cancellationToken);
-        await CommitAsync(cancellationToken);
 
         var change = new WolfAuthProvisioningChange
         {
@@ -74,6 +73,7 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
         };
 
         await AuditAsync(change, cancellationToken);
+        await CommitAsync(cancellationToken);
 
         return new WolfAuthProvisioningResult
         {
@@ -94,13 +94,13 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
             return false;
         }
 
-        await CommitAsync(cancellationToken);
         await AuditAsync(new WolfAuthProvisioningChange
         {
             Kind = WolfAuthProvisioningChangeKind.SubjectDeactivated,
             SubjectId = subjectId,
             Message = "Subject deactivated."
         }, cancellationToken);
+        await CommitAsync(cancellationToken);
 
         return true;
     }
@@ -149,7 +149,12 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
                 ? WolfAuthAuditAction.SubjectDeactivated
                 : WolfAuthAuditAction.SubjectProvisioned,
             SubjectId = change.SubjectId,
-            Message = change.Message
+            Message = change.Message,
+            Metadata = new Dictionary<string, string>
+            {
+                ["correlationId"] = Guid.NewGuid().ToString("n"),
+                ["actor"] = "system"
+            }
         }, cancellationToken);
     }
 }

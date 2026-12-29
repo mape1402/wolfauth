@@ -38,5 +38,25 @@ public enum WolfAuthAuditAction
     /// <summary>
     /// Resource ownership was transferred between teams.
     /// </summary>
-    ResourceOwnershipTransferred = 6
+    ResourceOwnershipTransferred = 6,
+
+    /// <summary>
+    /// A sign-in succeeded.
+    /// </summary>
+    SignInSucceeded = 7,
+
+    /// <summary>
+    /// A sign-in failed without recording credentials or tokens.
+    /// </summary>
+    SignInFailed = 8,
+
+    /// <summary>
+    /// A subject signed out.
+    /// </summary>
+    SignedOut = 9,
+
+    /// <summary>
+    /// A subject session ended.
+    /// </summary>
+    SessionEnded = 10
 }

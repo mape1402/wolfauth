@@ -31,7 +31,7 @@ internal sealed class EntraIdSignInProvisioner : IEntraIdSignInProvisioner
     }
 
     /// <inheritdoc />
-    public async Task ProvisionAsync(
+    public async Task<WolfAuthSubjectId> ProvisionAsync(
         ClaimsPrincipal principal,
         CancellationToken cancellationToken = default)
     {
@@ -57,5 +57,7 @@ internal sealed class EntraIdSignInProvisioner : IEntraIdSignInProvisioner
                 Source = "entra-id-sign-in"
             }
         }, cancellationToken);
+
+        return result.Subject.SubjectId;
     }
 }

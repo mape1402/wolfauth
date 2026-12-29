@@ -67,9 +67,27 @@ internal sealed class Program
 
                     var provisioner = context.HttpContext.RequestServices
                         .GetRequiredService<IEntraIdSignInProvisioner>();
-                    await provisioner.ProvisionAsync(
+                    var subjectId = await provisioner.ProvisionAsync(
                         context.Principal,
                         context.HttpContext.RequestAborted);
+                    await context.HttpContext.RequestServices
+                        .GetRequiredService<IWolfAuthIdentityAuditService>()
+                        .RecordAsync(new WolfAuthIdentityAuditEvent
+                        {
+                            Action = WolfAuthAuditAction.SignInSucceeded,
+                            SubjectId = subjectId,
+                            CorrelationId = Guid.NewGuid()
+                        }, context.HttpContext.RequestAborted);
+                };
+                options.Events.OnRemoteFailure = async context =>
+                {
+                    await context.HttpContext.RequestServices
+                        .GetRequiredService<IWolfAuthIdentityAuditService>()
+                        .RecordAsync(new WolfAuthIdentityAuditEvent
+                        {
+                            Action = WolfAuthAuditAction.SignInFailed,
+                            CorrelationId = Guid.NewGuid()
+                        }, context.HttpContext.RequestAborted);
                 };
             });
 
@@ -108,10 +126,22 @@ internal sealed class Program
                     [OpenIdConnectDefaults.AuthenticationScheme]))
             .AllowAnonymous();
 
-        app.MapGet("/signout", () =>
-            Results.SignOut(
+        app.MapGet("/signout", async (
+            IWolfAuthCurrentSubjectAccessor subjects,
+            IWolfAuthIdentityAuditService audit,
+            CancellationToken cancellationToken) =>
+        {
+            var subject = await subjects.GetCurrentSubjectAsync(cancellationToken);
+            await audit.RecordAsync(new WolfAuthIdentityAuditEvent
+            {
+                Action = WolfAuthAuditAction.SignedOut,
+                SubjectId = subject?.SubjectId,
+                CorrelationId = Guid.NewGuid()
+            }, cancellationToken);
+            return Results.SignOut(
                 new AuthenticationProperties { RedirectUri = "/" },
-                [CookieAuthenticationDefaults.AuthenticationScheme, OpenIdConnectDefaults.AuthenticationScheme]));
+                [CookieAuthenticationDefaults.AuthenticationScheme, OpenIdConnectDefaults.AuthenticationScheme]);
+        });
 
         app.MapGet("/dashboard", async (
                 HttpContext context,

@@ -99,6 +99,22 @@ public static class WolfAuthEndpointRouteBuilderExtensions
             .WithSummary("List recent assignment change audit records")
             .Produces<IReadOnlyList<WolfAuthAuditRecord>>();
 
+        group.MapGet(
+                "/audit/identity",
+                async (int? take, IWolfAuthIdentityAuditService audit, CancellationToken cancellationToken) =>
+                {
+                    if (take is < 1 or > 100)
+                    {
+                        return Results.BadRequest("take must be between 1 and 100.");
+                    }
+
+                    return Results.Ok(await audit.GetRecentAsync(take ?? 100, cancellationToken));
+                })
+            .WithName("WolfAuthGetIdentityAudit")
+            .WithSummary("Query and export recent identity and permission-change audit records")
+            .Produces<IReadOnlyList<WolfAuthAuditRecord>>()
+            .Produces(StatusCodes.Status400BadRequest);
+
         return group;
     }
 
