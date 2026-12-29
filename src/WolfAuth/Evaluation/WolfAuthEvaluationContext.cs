@@ -52,6 +52,11 @@ public sealed record WolfAuthEvaluationContext
     public object? Resource { get; init; }
 
     /// <summary>
+    /// Gets the host policy version used for a resource decision.
+    /// </summary>
+    public string? PolicyVersion { get; init; }
+
+    /// <summary>
     /// Gets host-provided evaluation data.
     /// </summary>
     public IReadOnlyDictionary<string, object?> Items { get; init; } = new Dictionary<string, object?>();

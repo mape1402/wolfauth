@@ -113,7 +113,9 @@ public static class WolfAuthServiceCollectionExtensions
             serviceProvider.GetRequiredService<IWolfAuthPermissionRegistry>(),
             serviceProvider.GetRequiredService<IWolfAuthEffectiveAccessResolver>(),
             serviceProvider.GetRequiredService<WolfAuthOptions>(),
-            serviceProvider.GetServices<IWolfAuthPolicyEvaluator>());
+            serviceProvider.GetServices<IWolfAuthPolicyEvaluator>(),
+            serviceProvider.GetService<IWolfAuthResourceOwnershipStore>(),
+            serviceProvider.GetService<IWolfAuthTeamStore>());
 
         return new WolfAuthAuditingEvaluator(
             evaluator,

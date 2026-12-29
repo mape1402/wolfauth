@@ -9,6 +9,127 @@ namespace WolfAuth.Tests.EntityFrameworkCore;
 public sealed class WolfAuthEntityFrameworkStoreTests
 {
     /// <summary>
+    /// Verifies resource decisions require permission and ownership, with an audited administrator override.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_EvaluatesResourceOwnershipAndAuditsDecisions()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission("projects.edit")
+            .AddRole(WolfAuthRoleKey.Administrator, role => role.AddPermission("projects.edit"))
+            .Build();
+        var subjects = new[] { "owner", "outsider", "admin", "ungranted" };
+        foreach (var subjectId in subjects)
+        {
+            await store.UpsertSubjectAsync(new WolfAuthStoredSubject
+            {
+                Subject = new WolfAuthSubject
+                { SubjectId = subjectId, Provider = "test", ExternalUserId = subjectId }
+            });
+        }
+
+        foreach (var subjectId in new[] { "owner", "outsider" })
+        {
+            await store.UpsertAssignmentAsync(new WolfAuthAssignment
+            {
+                AssignmentId = $"permission-{subjectId}",
+                TargetKind = WolfAuthAssignmentTargetKind.Subject,
+                SubjectId = subjectId,
+                GrantKind = WolfAuthAssignmentGrantKind.Permission,
+                PermissionKey = "projects.edit"
+            });
+        }
+
+        await store.UpsertAssignmentAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "role-admin",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "admin",
+            GrantKind = WolfAuthAssignmentGrantKind.Role,
+            RoleKey = WolfAuthRoleKey.Administrator
+        });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "team-a", DisplayName = "Team A" });
+        await store.CommitAsync();
+        await store.AddMembershipAsync(new WolfAuthTeamMembership
+        { TeamKey = "team-a", SubjectId = "owner" });
+        await store.CreateOwnershipAsync(new WolfAuthResourceOwnership
+        { ResourceKey = "project:42", TeamKey = "team-a" }, "admin", "Initial owner", "policy-1");
+        await store.CommitAsync();
+
+        var evaluator = new WolfAuthAuditingEvaluator(
+            new WolfAuthEvaluator(registry, new WolfAuthEffectiveAccessResolver(store, registry),
+                ownershipStore: store, teamStore: store), store);
+
+        async Task<WolfAuthEvaluationResult> Evaluate(string subjectId) =>
+            await evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
+                new WolfAuthSubject { SubjectId = subjectId, Provider = "test", ExternalUserId = subjectId },
+                "projects.edit", resource: new WolfAuthResourceReference { ResourceKey = "project:42" })
+                with { PolicyVersion = "policy-1" });
+
+        var owner = await Evaluate("owner");
+        var outsider = await Evaluate("outsider");
+        var admin = await Evaluate("admin");
+        var ungranted = await Evaluate("ungranted");
+        await store.CommitAsync();
+
+        Assert.Equal(WolfAuthEvaluationReason.AllowedByResourceOwner, owner.Reason);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedResourceOwnership, outsider.Reason);
+        Assert.False(outsider.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.AllowedByAdministratorOverride, admin.Reason);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedMissingPermission, ungranted.Reason);
+        var audit = await store.GetRecentAsync();
+        Assert.Contains(audit, record =>
+            record.Action == WolfAuthAuditAction.AuthorizationEvaluated &&
+            record.ActorSubjectId == (WolfAuthSubjectId)"admin" &&
+            record.Metadata["reason"] == nameof(WolfAuthEvaluationReason.AllowedByAdministratorOverride) &&
+            record.Metadata["policyVersion"] == "policy-1" &&
+            record.Metadata["resourceKey"] == "project:42");
+    }
+
+    /// <summary>
+    /// Verifies an incomplete resource context or missing ownership never permits access.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_DeniesUnverifiableResource()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission("projects.edit")
+            .Build();
+        await store.UpsertSubjectAsync(new WolfAuthStoredSubject
+        {
+            Subject = new WolfAuthSubject
+            { SubjectId = "owner", Provider = "test", ExternalUserId = "owner" }
+        });
+        await store.UpsertAssignmentAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "permission-owner",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "owner",
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "projects.edit"
+        });
+        await store.CommitAsync();
+        var evaluator = new WolfAuthEvaluator(registry,
+            new WolfAuthEffectiveAccessResolver(store, registry),
+            ownershipStore: store, teamStore: store);
+        var context = WolfAuthEvaluationContext.ForPermission(
+            new WolfAuthSubject { SubjectId = "owner", Provider = "test", ExternalUserId = "owner" },
+            "projects.edit", resource: new WolfAuthResourceReference { ResourceKey = "project:missing" });
+
+        var missingPolicy = await evaluator.CanAsync(context);
+        var missingOwner = await evaluator.CanAsync(context with { PolicyVersion = "policy-1" });
+
+        Assert.False(missingPolicy.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedInvalidRequest, missingPolicy.Reason);
+        Assert.False(missingOwner.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedResourceOwnership, missingOwner.Reason);
+    }
+
+    /// <summary>
     /// Verifies the local-state reader exposes each persisted collection after commit.
     /// </summary>
     [Fact]

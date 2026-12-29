@@ -9,6 +9,8 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
     private readonly IWolfAuthEffectiveAccessResolver _effectiveAccessResolver;
     private readonly WolfAuthOptions _options;
     private readonly IReadOnlyDictionary<WolfAuthPolicyKey, IWolfAuthPolicyEvaluator> _policyEvaluators;
+    private readonly IWolfAuthResourceOwnershipStore? _ownershipStore;
+    private readonly IWolfAuthTeamStore? _teamStore;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthEvaluator"/> class.
@@ -17,15 +19,21 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
     /// <param name="effectiveAccessResolver">The effective access resolver.</param>
     /// <param name="options">The authorization options.</param>
     /// <param name="policyEvaluators">Host policy evaluators.</param>
+    /// <param name="ownershipStore">The optional local resource ownership store.</param>
+    /// <param name="teamStore">The optional local team store.</param>
     public WolfAuthEvaluator(
         IWolfAuthPermissionRegistry registry,
         IWolfAuthEffectiveAccessResolver effectiveAccessResolver,
         WolfAuthOptions? options = null,
-        IEnumerable<IWolfAuthPolicyEvaluator>? policyEvaluators = null)
+        IEnumerable<IWolfAuthPolicyEvaluator>? policyEvaluators = null,
+        IWolfAuthResourceOwnershipStore? ownershipStore = null,
+        IWolfAuthTeamStore? teamStore = null)
     {
         _registry = registry;
         _effectiveAccessResolver = effectiveAccessResolver;
         _options = options ?? new WolfAuthOptions();
+        _ownershipStore = ownershipStore;
+        _teamStore = teamStore;
         _policyEvaluators = (policyEvaluators ?? [])
             .GroupBy(evaluator => evaluator.PolicyKey)
             .ToDictionary(group => group.Key, group => group.First());
@@ -102,6 +110,12 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
         var matchingGrant = FindMatchingGrant(effectiveAccess, permissionKey, context.ScopeKey);
         if (matchingGrant is not null)
         {
+            if (context.Resource is WolfAuthResourceReference resource)
+            {
+                return await EvaluateResourceOwnershipAsync(
+                    context, resource, permissionKey, effectiveAccess, cancellationToken);
+            }
+
             return WolfAuthEvaluationResult.Allow(
                 GetAllowedReason(matchingGrant.Source),
                 context.ScopeKey,
@@ -125,6 +139,80 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
         {
             EffectiveAccess = effectiveAccess
         };
+    }
+
+    private async ValueTask<WolfAuthEvaluationResult> EvaluateResourceOwnershipAsync(
+        WolfAuthEvaluationContext context,
+        WolfAuthResourceReference resource,
+        WolfAuthPermissionKey permissionKey,
+        WolfAuthEffectiveAccess effectiveAccess,
+        CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(resource.ResourceKey) ||
+            string.IsNullOrWhiteSpace(context.PolicyVersion) ||
+            _ownershipStore is null || _teamStore is null)
+        {
+            return WolfAuthEvaluationResult.Deny(
+                WolfAuthEvaluationReason.DeniedInvalidRequest,
+                "Resource authorization requires a resource key, policy version and local ownership stores.",
+                context.ScopeKey, permissionKey) with { EffectiveAccess = effectiveAccess };
+        }
+
+        WolfAuthResourceOwnership? ownership;
+        WolfAuthTeam? team;
+        try
+        {
+            ownership = await _ownershipStore.FindOwnershipAsync(resource.ResourceKey, cancellationToken);
+            team = ownership is null
+                ? null
+                : await _teamStore.FindTeamAsync(ownership.TeamKey, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return WolfAuthEvaluationResult.Deny(
+                WolfAuthEvaluationReason.DeniedResourceOwnership,
+                "The resource ownership could not be verified.",
+                context.ScopeKey, permissionKey) with { EffectiveAccess = effectiveAccess };
+        }
+        if (team?.IsActive != true)
+        {
+            return WolfAuthEvaluationResult.Deny(
+                WolfAuthEvaluationReason.DeniedResourceOwnership,
+                "The resource has no active owning team.",
+                context.ScopeKey, permissionKey) with { EffectiveAccess = effectiveAccess };
+        }
+
+        if (effectiveAccess.RoleKeys.Contains(WolfAuthRoleKey.Administrator))
+        {
+            return WolfAuthEvaluationResult.Allow(
+                WolfAuthEvaluationReason.AllowedByAdministratorOverride,
+                context.ScopeKey, permissionKey, roleKey: WolfAuthRoleKey.Administrator,
+                effectiveAccess: effectiveAccess);
+        }
+
+        IReadOnlyList<WolfAuthTeamMembership> memberships;
+        try
+        {
+            memberships = await _teamStore.GetMembershipsAsync(team.TeamKey, cancellationToken);
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return WolfAuthEvaluationResult.Deny(
+                WolfAuthEvaluationReason.DeniedResourceOwnership,
+                "The resource membership could not be verified.",
+                context.ScopeKey, permissionKey) with { EffectiveAccess = effectiveAccess };
+        }
+        if (memberships.All(membership => membership.SubjectId != context.Subject.SubjectId))
+        {
+            return WolfAuthEvaluationResult.Deny(
+                WolfAuthEvaluationReason.DeniedResourceOwnership,
+                "The subject does not belong to the resource's owning team.",
+                context.ScopeKey, permissionKey) with { EffectiveAccess = effectiveAccess };
+        }
+
+        return WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByResourceOwner,
+            context.ScopeKey, permissionKey, effectiveAccess: effectiveAccess);
     }
 
     /// <summary>
@@ -161,7 +249,7 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
                     context.Subject,
                     requiredPermission,
                     context.ScopeKey,
-                    context.Resource),
+                    context.Resource) with { PolicyVersion = context.PolicyVersion },
                 cancellationToken);
 
             if (!requiredPermissionResult.IsAllowed)

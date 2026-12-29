@@ -54,6 +54,16 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
             ["scope"] = context.ScopeKey.ToString()
         };
 
+        if (!string.IsNullOrWhiteSpace(context.PolicyVersion))
+        {
+            metadata["policyVersion"] = context.PolicyVersion;
+        }
+
+        if (context.Resource is WolfAuthResourceReference resource)
+        {
+            metadata["resourceKey"] = resource.ResourceKey;
+        }
+
         if (context.PermissionKey is { } permissionKey)
         {
             metadata["permission"] = permissionKey.ToString();
@@ -68,6 +78,7 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
         {
             Action = WolfAuthAuditAction.AuthorizationEvaluated,
             SubjectId = context.Subject.SubjectId,
+            ActorSubjectId = context.Subject.SubjectId,
             Succeeded = result.IsAllowed,
             Message = result.Message,
             Metadata = metadata
