@@ -97,6 +97,58 @@ public sealed class WolfAuthEntityFrameworkStoreTests
     }
 
     /// <summary>
+    /// Verifies generic permission and role definitions survive a store commit.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_PersistsPermissionAndRoleCatalog()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertPermissionAsync(new WolfAuthPermission
+        {
+            Key = "contracts.view",
+            DisplayName = "View contracts"
+        });
+        await store.UpsertRoleAsync(new WolfAuthRole
+        {
+            Key = "reader",
+            DisplayName = "Reader",
+            Permissions = [new WolfAuthPermissionGrant { PermissionKey = "contracts.view" }]
+        });
+        await store.CommitAsync();
+
+        var permission = await store.FindPermissionAsync("contracts.view");
+        var role = await store.FindRoleAsync("reader");
+
+        Assert.Equal("View contracts", permission?.DisplayName);
+        Assert.Equal("contracts.view", Assert.Single(role!.Permissions).PermissionKey.ToString());
+        Assert.Single(await store.GetPermissionsAsync());
+        Assert.Single(await store.GetRolesAsync());
+    }
+
+    /// <summary>
+    /// Verifies catalog updates retain keys and replace definitions.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_UpdatesPermissionAndRoleCatalog()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertPermissionAsync(new WolfAuthPermission { Key = "contracts.view", DisplayName = "View" });
+        await store.UpsertRoleAsync(new WolfAuthRole { Key = "reader", DisplayName = "Reader" });
+        await store.CommitAsync();
+
+        await store.UpsertPermissionAsync(new WolfAuthPermission { Key = "contracts.view", DisplayName = "Read" });
+        await store.UpsertRoleAsync(new WolfAuthRole { Key = "reader", DisplayName = "Contract Reader" });
+        await store.CommitAsync();
+
+        Assert.Equal("Read", (await store.FindPermissionAsync("contracts.view"))?.DisplayName);
+        Assert.Equal("Contract Reader", (await store.FindRoleAsync("reader"))?.DisplayName);
+        Assert.Null(await store.FindPermissionAsync("missing"));
+        Assert.Null(await store.FindRoleAsync("missing"));
+    }
+
+    /// <summary>
     /// Verifies that the EF Core store persists subjects, assignments, and audit records.
     /// </summary>
     [Fact]

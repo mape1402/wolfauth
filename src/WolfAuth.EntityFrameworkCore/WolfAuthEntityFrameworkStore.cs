@@ -11,6 +11,7 @@ public sealed class WolfAuthEntityFrameworkStore :
     IWolfAuthSubjectStore,
     IWolfAuthAssignmentStore,
     IWolfAuthTeamStore,
+    IWolfAuthCatalogStore,
     IWolfAuthAuditStore,
     IWolfAuthUnitOfWork
 {
@@ -282,6 +283,88 @@ public sealed class WolfAuthEntityFrameworkStore :
     }
 
     /// <inheritdoc />
+    public async ValueTask<WolfAuthPermission?> FindPermissionAsync(
+        WolfAuthPermissionKey key,
+        CancellationToken cancellationToken = default)
+    {
+        var entity = await _dbContext.Permissions.FindAsync([key.ToString()], cancellationToken);
+        return entity is null ? null : ReadPermission(entity);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<WolfAuthPermission>> GetPermissionsAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var entities = await _dbContext.Permissions
+            .OrderBy(permission => permission.PermissionKey)
+            .ToArrayAsync(cancellationToken);
+        return entities.Select(ReadPermission).ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask UpsertPermissionAsync(
+        WolfAuthPermission permission,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(permission);
+
+        var key = permission.Key.ToString();
+        var entity = await _dbContext.Permissions.FindAsync([key], cancellationToken);
+        if (entity is null)
+        {
+            _dbContext.Permissions.Add(new WolfAuthPermissionEntity
+            {
+                PermissionKey = key,
+                DefinitionJson = SerializePermission(permission)
+            });
+            return;
+        }
+
+        entity.DefinitionJson = SerializePermission(permission);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<WolfAuthRole?> FindRoleAsync(
+        WolfAuthRoleKey key,
+        CancellationToken cancellationToken = default)
+    {
+        var entity = await _dbContext.Roles.FindAsync([key.ToString()], cancellationToken);
+        return entity is null ? null : ReadRole(entity);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<WolfAuthRole>> GetRolesAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var entities = await _dbContext.Roles
+            .OrderBy(role => role.RoleKey)
+            .ToArrayAsync(cancellationToken);
+        return entities.Select(ReadRole).ToArray();
+    }
+
+    /// <inheritdoc />
+    public async ValueTask UpsertRoleAsync(
+        WolfAuthRole role,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(role);
+
+        var key = role.Key.ToString();
+        var entity = await _dbContext.Roles.FindAsync([key], cancellationToken);
+        if (entity is null)
+        {
+            _dbContext.Roles.Add(new WolfAuthRoleEntity
+            {
+                RoleKey = key,
+                DefinitionJson = SerializeRole(role)
+            });
+            return;
+        }
+
+        entity.DefinitionJson = SerializeRole(role);
+    }
+
+    /// <inheritdoc />
     public ValueTask AppendAsync(
         WolfAuthAuditRecord record,
         CancellationToken cancellationToken = default)
@@ -473,6 +556,122 @@ public sealed class WolfAuthEntityFrameworkStore :
             Metadata = DeserializeDictionary(entity.MetadataJson),
             OccurredAt = entity.OccurredAt
         };
+    }
+
+    /// <summary>
+    /// Serializes a permission without relying on value-object JSON constructors.
+    /// </summary>
+    /// <param name="permission">The permission definition.</param>
+    /// <returns>The persisted document.</returns>
+    private static string SerializePermission(WolfAuthPermission permission)
+    {
+        return JsonSerializer.Serialize(new PermissionDocument
+        {
+            DisplayName = permission.DisplayName,
+            Description = permission.Description,
+            Category = permission.Category,
+            RiskLevel = permission.RiskLevel,
+            Tags = permission.Tags.ToArray()
+        });
+    }
+
+    /// <summary>
+    /// Reads a permission with its stable key from the entity.
+    /// </summary>
+    /// <param name="entity">The persisted entity.</param>
+    /// <returns>The permission definition.</returns>
+    private static WolfAuthPermission ReadPermission(WolfAuthPermissionEntity entity)
+    {
+        var document = JsonSerializer.Deserialize<PermissionDocument>(entity.DefinitionJson)
+            ?? throw new InvalidOperationException("The persisted WolfAuth permission is empty.");
+        return new WolfAuthPermission
+        {
+            Key = new WolfAuthPermissionKey(entity.PermissionKey),
+            DisplayName = document.DisplayName,
+            Description = document.Description,
+            Category = document.Category,
+            RiskLevel = document.RiskLevel,
+            Tags = document.Tags
+        };
+    }
+
+    /// <summary>
+    /// Serializes role grants with explicit string keys.
+    /// </summary>
+    /// <param name="role">The role definition.</param>
+    /// <returns>The persisted document.</returns>
+    private static string SerializeRole(WolfAuthRole role)
+    {
+        return JsonSerializer.Serialize(new RoleDocument
+        {
+            DisplayName = role.DisplayName,
+            Description = role.Description,
+            IsSystem = role.IsSystem,
+            Permissions = role.Permissions.Select(grant => new GrantDocument
+            {
+                PermissionKey = grant.PermissionKey.ToString(),
+                ScopeKey = grant.ScopeKey.ToString(),
+                Source = grant.Source,
+                RoleKey = grant.RoleKey?.ToString(),
+                ExternalGroupKey = grant.ExternalGroupKey?.ToString()
+            }).ToArray()
+        });
+    }
+
+    /// <summary>
+    /// Reads a role and reconstructs its typed grants.
+    /// </summary>
+    /// <param name="entity">The persisted entity.</param>
+    /// <returns>The role definition.</returns>
+    private static WolfAuthRole ReadRole(WolfAuthRoleEntity entity)
+    {
+        var document = JsonSerializer.Deserialize<RoleDocument>(entity.DefinitionJson)
+            ?? throw new InvalidOperationException("The persisted WolfAuth role is empty.");
+        return new WolfAuthRole
+        {
+            Key = new WolfAuthRoleKey(entity.RoleKey),
+            DisplayName = document.DisplayName,
+            Description = document.Description,
+            IsSystem = document.IsSystem,
+            Permissions = document.Permissions.Select(grant => new WolfAuthPermissionGrant
+            {
+                PermissionKey = new WolfAuthPermissionKey(grant.PermissionKey),
+                ScopeKey = new WolfAuthScopeKey(grant.ScopeKey),
+                Source = grant.Source,
+                RoleKey = string.IsNullOrWhiteSpace(grant.RoleKey)
+                    ? (WolfAuthRoleKey?)null
+                    : new WolfAuthRoleKey(grant.RoleKey),
+                ExternalGroupKey = string.IsNullOrWhiteSpace(grant.ExternalGroupKey)
+                    ? (WolfAuthExternalGroupKey?)null
+                    : new WolfAuthExternalGroupKey(grant.ExternalGroupKey)
+            }).ToArray()
+        };
+    }
+
+    private sealed class PermissionDocument
+    {
+        public string? DisplayName { get; set; }
+        public string? Description { get; set; }
+        public string? Category { get; set; }
+        public WolfAuthPermissionRiskLevel RiskLevel { get; set; }
+        public string[] Tags { get; set; } = [];
+    }
+
+    private sealed class RoleDocument
+    {
+        public string? DisplayName { get; set; }
+        public string? Description { get; set; }
+        public bool IsSystem { get; set; }
+        public GrantDocument[] Permissions { get; set; } = [];
+    }
+
+    private sealed class GrantDocument
+    {
+        public string PermissionKey { get; set; } = string.Empty;
+        public string ScopeKey { get; set; } = string.Empty;
+        public WolfAuthGrantSource Source { get; set; }
+        public string? RoleKey { get; set; }
+        public string? ExternalGroupKey { get; set; }
     }
 
     /// <summary>
