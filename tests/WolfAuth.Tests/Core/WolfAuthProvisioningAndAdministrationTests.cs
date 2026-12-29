@@ -437,6 +437,25 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
     }
 
     /// <summary>
+    /// Verifies a failed durable audit write prevents an allowed decision from returning.
+    /// </summary>
+    [Fact]
+    public async Task AuditingEvaluator_FailsClosedWhenDecisionAuditCannotPersist()
+    {
+        var subject = TestSubject("subject-1");
+        var auditStore = new WolfAuthInMemoryPersistenceStore();
+        var inner = new FixedEvaluator(new WolfAuthEffectiveAccess { Subject = subject });
+        var evaluator = new WolfAuthAuditingEvaluator(
+            inner, auditStore, new FailingDecisionAuditStore());
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
+                subject, "contracts.events.view")));
+
+        Assert.Empty(await auditStore.GetRecentAsync());
+    }
+
+    /// <summary>
     /// Creates a test evaluator.
     /// </summary>
     /// <param name="store">The authorization store.</param>
@@ -531,6 +550,19 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
             CancellationToken cancellationToken = default)
         {
             return ValueTask.FromResult(_effectiveAccess);
+        }
+    }
+
+    /// <summary>
+    /// Simulates an unavailable durable decision audit sink.
+    /// </summary>
+    private sealed class FailingDecisionAuditStore : IWolfAuthDecisionAuditStore
+    {
+        /// <inheritdoc />
+        public ValueTask AppendDecisionAsync(
+            WolfAuthAuditRecord record, CancellationToken cancellationToken = default)
+        {
+            return ValueTask.FromException(new InvalidOperationException("Audit write failed."));
         }
     }
 }

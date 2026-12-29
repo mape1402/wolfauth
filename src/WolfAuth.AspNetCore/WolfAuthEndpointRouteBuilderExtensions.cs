@@ -98,8 +98,14 @@ public static class WolfAuthEndpointRouteBuilderExtensions
                 IWolfAuthCurrentSubjectAccessor subjects,
                 IWolfAuthEvaluator evaluator,
                 IWolfAuthUnitOfWork unitOfWork,
+                WolfAuthOptions options,
                 CancellationToken cancellationToken) =>
             {
+                if (string.IsNullOrWhiteSpace(options.PolicyVersion))
+                {
+                    throw new InvalidOperationException("The host must configure a WolfAuth policy version.");
+                }
+
                 var subject = await subjects.GetCurrentSubjectAsync(cancellationToken);
                 if (subject is null)
                 {
@@ -109,7 +115,7 @@ public static class WolfAuthEndpointRouteBuilderExtensions
                 var context = WolfAuthEvaluationContext.ForPermission(
                     subject, request.PermissionKey, request.ScopeKey,
                     new WolfAuthResourceReference { ResourceKey = request.ResourceKey })
-                    with { PolicyVersion = request.PolicyVersion };
+                    with { PolicyVersion = options.PolicyVersion };
                 var result = await evaluator.CanAsync(context, cancellationToken);
                 await unitOfWork.CommitAsync(cancellationToken);
                 return Results.Json(result, statusCode: result.IsAllowed

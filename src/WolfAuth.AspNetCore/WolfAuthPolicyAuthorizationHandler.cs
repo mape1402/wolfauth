@@ -10,18 +10,26 @@ public sealed class WolfAuthPolicyAuthorizationHandler :
 {
     private readonly IWolfAuthCurrentSubjectAccessor _subjectAccessor;
     private readonly IWolfAuthEvaluator _evaluator;
+    private readonly WolfAuthOptions _options;
+    private readonly bool _requiresPolicyVersion;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthPolicyAuthorizationHandler"/> class.
     /// </summary>
     /// <param name="subjectAccessor">The current subject accessor.</param>
     /// <param name="evaluator">The WolfAuth evaluator.</param>
+    /// <param name="options">The host policy-version options.</param>
+    /// <param name="decisionAuditStore">The optional durable decision audit store.</param>
     public WolfAuthPolicyAuthorizationHandler(
         IWolfAuthCurrentSubjectAccessor subjectAccessor,
-        IWolfAuthEvaluator evaluator)
+        IWolfAuthEvaluator evaluator,
+        WolfAuthOptions? options = null,
+        IWolfAuthDecisionAuditStore? decisionAuditStore = null)
     {
         _subjectAccessor = subjectAccessor;
         _evaluator = evaluator;
+        _options = options ?? new WolfAuthOptions();
+        _requiresPolicyVersion = decisionAuditStore is not null;
     }
 
     /// <inheritdoc />
@@ -35,11 +43,16 @@ public sealed class WolfAuthPolicyAuthorizationHandler :
             return;
         }
 
+        if (_requiresPolicyVersion && string.IsNullOrWhiteSpace(_options.PolicyVersion))
+        {
+            throw new InvalidOperationException("The host must configure a WolfAuth policy version.");
+        }
+
         var result = await _evaluator.CanAsync(WolfAuthEvaluationContext.ForPolicy(
             subject,
             requirement.PolicyKey,
             requirement.ScopeKey,
-            context.Resource));
+            context.Resource) with { PolicyVersion = _options.PolicyVersion });
 
         if (result.IsAllowed)
         {

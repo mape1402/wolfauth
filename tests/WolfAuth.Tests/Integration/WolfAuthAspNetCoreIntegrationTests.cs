@@ -93,7 +93,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
             var assignments = services.GetRequiredService<IWolfAuthAssignmentStore>();
             var teams = services.GetRequiredService<IWolfAuthTeamStore>();
             var unitOfWork = services.GetRequiredService<IWolfAuthUnitOfWork>();
-            foreach (var subjectId in new[] { "outsider", "admin", "ungranted" })
+            foreach (var subjectId in new[] { "outsider", "admin", "scoped-admin", "ungranted" })
             {
                 await subjects.UpsertSubjectAsync(new WolfAuthStoredSubject
                 { Subject = TestSubject(subjectId) });
@@ -108,6 +108,18 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                 SubjectId = "admin",
                 GrantKind = WolfAuthAssignmentGrantKind.Role,
                 RoleKey = WolfAuthRoleKey.Administrator
+            });
+            await assignments.UpsertAssignmentAsync(SubjectPermission(
+                "scoped-admin-permission", "scoped-admin", ContractPermission)
+                with { ScopeKey = "scope-b" });
+            await assignments.UpsertAssignmentAsync(new WolfAuthAssignment
+            {
+                AssignmentId = "scoped-admin-role",
+                TargetKind = WolfAuthAssignmentTargetKind.Subject,
+                SubjectId = "scoped-admin",
+                GrantKind = WolfAuthAssignmentGrantKind.Role,
+                RoleKey = WolfAuthRoleKey.Administrator,
+                ScopeKey = "scope-a"
             });
             await teams.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "ops", DisplayName = "Operations" });
             await unitOfWork.CommitAsync();
@@ -124,8 +136,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         var request = new WolfAuthResourceDecisionRequest
         {
             PermissionKey = ContractPermission,
-            ResourceKey = "project:42",
-            PolicyVersion = "policy-1"
+            ResourceKey = "project:42"
         };
 
         async Task<(HttpStatusCode Status, WolfAuthEvaluationReason Reason)> Check(
@@ -147,8 +158,12 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
             await Check("admin"));
         Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedMissingPermission),
             await Check("ungranted"));
+        Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedResourceOwnership),
+            await Check("scoped-admin", request with { ScopeKey = "scope-b" }));
+        Assert.Equal((HttpStatusCode.OK, WolfAuthEvaluationReason.AllowedByAdministratorOverride),
+            await Check("scoped-admin", request with { ScopeKey = "scope-a" }));
         Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedInvalidRequest),
-            await Check("subject-1", request with { PolicyVersion = "" }));
+            await Check("subject-1", request with { ResourceKey = "" }));
         Assert.Equal((HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedResourceOwnership),
             await Check("admin", request with { ResourceKey = "project:missing" }));
 
@@ -163,6 +178,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.Contains("AllowedByAdministratorOverride", html, StringComparison.Ordinal);
         Assert.Contains("resource: project:42", html, StringComparison.Ordinal);
         Assert.Contains("outcome: denied", html, StringComparison.Ordinal);
+        Assert.Contains("test-policy-1", html, StringComparison.Ordinal);
     }
 
     /// <summary>
@@ -179,8 +195,14 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                 { SubjectId = "subject-1", Provider = "test", ExternalUserId = "subject-1" }
             }],
             Teams = [new WolfAuthTeam { TeamKey = "old", DisplayName = "Old team", IsActive = false }],
-            Roles = [new WolfAuthRole { Key = "reader", DisplayName = "Reader" }],
-            Permissions = [new WolfAuthPermission { Key = "contracts.view", DisplayName = "View" }],
+            Roles = [
+                new WolfAuthRole { Key = "reader", DisplayName = "Reader" },
+                new WolfAuthRole { Key = "unnamed-role" }
+            ],
+            Permissions = [
+                new WolfAuthPermission { Key = "contracts.view", DisplayName = "View" },
+                new WolfAuthPermission { Key = "unnamed.permission" }
+            ],
             Assignments = [SubjectPermission("grant-1", "subject-1", "contracts.view")],
             RecentAudit = [new WolfAuthAuditRecord
             { Action = WolfAuthAuditAction.AuthorizationEvaluated, Succeeded = false }]
@@ -191,6 +213,8 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.Contains("Old team (inactive)", html, StringComparison.Ordinal);
         Assert.Contains("reader — Reader", html, StringComparison.Ordinal);
         Assert.Contains("contracts.view — View", html, StringComparison.Ordinal);
+        Assert.Contains("unnamed-role —", html, StringComparison.Ordinal);
+        Assert.Contains("unnamed.permission —", html, StringComparison.Ordinal);
         Assert.Contains("grant-1", html, StringComparison.Ordinal);
         Assert.Contains("outcome: denied", html, StringComparison.Ordinal);
     }
@@ -203,6 +227,48 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Default,
         EntityFramework,
         MissingProvider
+    }
+
+    /// <summary>
+    /// Verifies ordinary permission requests persist actor, reason and host policy version across scopes.
+    /// </summary>
+    [Theory]
+    [InlineData(true, HttpStatusCode.OK, WolfAuthEvaluationReason.AllowedByDirectPermission)]
+    [InlineData(false, HttpStatusCode.Forbidden, WolfAuthEvaluationReason.DeniedMissingPermission)]
+    public async Task ProtectedEndpoint_PersistsDecisionAudit(
+        bool grantPermission, HttpStatusCode expectedStatus, WolfAuthEvaluationReason expectedReason)
+    {
+        using var server = await CreateServerAsync(grantPermission, StorageBackend.EntityFramework);
+        using var client = server.CreateClient();
+
+        using var response = await client.GetAsync("/contracts");
+        await using var scope = server.Services.CreateAsyncScope();
+        var records = await scope.ServiceProvider.GetRequiredService<IWolfAuthAuditStore>().GetRecentAsync();
+        var record = Assert.Single(records, item =>
+            item.Action == WolfAuthAuditAction.AuthorizationEvaluated);
+
+        Assert.Equal(expectedStatus, response.StatusCode);
+        Assert.Equal((WolfAuthSubjectId)"subject-1", record.ActorSubjectId);
+        Assert.Equal(expectedReason.ToString(), record.Metadata["reason"]);
+        Assert.Equal("test-policy-1", record.Metadata["policyVersion"]);
+        Assert.Equal(grantPermission, record.Succeeded);
+    }
+
+    /// <summary>
+    /// Verifies EF-backed authorization fails closed without a host policy version.
+    /// </summary>
+    [Fact]
+    public async Task ProtectedEndpoint_RequiresPolicyVersionForDurableAudit()
+    {
+        using var server = await CreateServerAsync(
+            grantProtectedPermission: true, StorageBackend.EntityFramework,
+            configurePolicyVersion: false);
+        using var client = server.CreateClient();
+
+        var exception = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.GetAsync("/contracts"));
+
+        Assert.Contains("configure a WolfAuth policy version", exception.Message);
     }
 
     /// <summary>
@@ -343,8 +409,10 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     /// </summary>
     /// <param name="grantProtectedPermission">Whether to seed the protected endpoint permission.</param>
     /// <param name="storage">The persistence configuration used by the test host.</param>
+    /// <param name="configurePolicyVersion">Whether the host supplies its policy version.</param>
     /// <returns>The configured test server.</returns>
-    private static async Task<TestServer> CreateServerAsync(bool grantProtectedPermission, StorageBackend storage)
+    private static async Task<TestServer> CreateServerAsync(
+        bool grantProtectedPermission, StorageBackend storage, bool configurePolicyVersion = true)
     {
         var subject = TestSubject("subject-1");
         var permission = SubjectPermission("protected-permission", subject.SubjectId, ContractPermission);
@@ -363,6 +431,11 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                     .AddScheme<AuthenticationSchemeOptions, TestAuthenticationHandler>("Test", _ => { });
                 services.AddWolfAuth(wolf =>
                 {
+                    if (configurePolicyVersion)
+                    {
+                        wolf.Options.PolicyVersion = "test-policy-1";
+                    }
+
                     wolf.Registry.AddPermission(ContractPermission);
                     wolf.Registry.AddRole("reader", role => role.AddPermission(ContractPermission));
                     wolf.Registry.AddRole(WolfAuthRoleKey.Administrator,
