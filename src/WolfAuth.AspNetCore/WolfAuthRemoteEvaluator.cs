@@ -128,6 +128,10 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
             _circuit.Fail(circuitGeneration);
             return DegradedOrDeny(context);
         }
+        finally
+        {
+            if (admitted) _circuit.Abandon(circuitGeneration);
+        }
     }
 
     private WolfAuthEvaluationResult DegradedOrDeny(WolfAuthEvaluationContext context)
