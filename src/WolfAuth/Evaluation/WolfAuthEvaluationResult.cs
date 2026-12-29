@@ -91,6 +91,11 @@ public enum WolfAuthEvaluationReason
     DeniedRemoteInvalidResponse = 110,
 
     /// <summary>
+    /// An explicit degraded policy reused a matching versioned decision during an outage.
+    /// </summary>
+    AllowedByDegradedCache = 9,
+
+    /// <summary>
     /// The subject belongs to the resource's owning team.
     /// </summary>
     AllowedByResourceOwner = 7,

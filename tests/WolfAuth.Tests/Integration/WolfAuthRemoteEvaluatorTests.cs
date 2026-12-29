@@ -562,22 +562,346 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
-    /// A verified remote decision is reused only while its optional TTL cache is current.
+    /// An explicit degraded permission policy marks a cached allow during a remote outage.
     /// </summary>
     [Fact]
-    public async Task CanAsync_ReusesOptInVersionedDecisionCache()
+    public async Task CanAsync_UsesExplicitVersionedDecisionDuringOutage()
     {
-        var handler = new StubHandler(_ => Task.FromResult(JsonResponse(AllowedDecision)));
+        var calls = 0;
+        var handler = new StubHandler(_ => Task.FromResult(++calls == 1
+            ? JsonResponse(AllowedDecision)
+            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
         var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
-        var evaluator = CreateEvaluator(handler, cache: cache);
+        var evaluator = CreateEvaluator(handler, cache: cache, options: new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
 
         var first = await evaluator.CanAsync(Context());
         var second = await evaluator.CanAsync(Context());
 
         Assert.True(first.IsAllowed);
         Assert.True(second.IsAllowed);
-        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(WolfAuthEvaluationReason.AllowedByDegradedCache, second.Reason);
+        Assert.Equal(2, handler.CallCount);
         Assert.Equal("policy-7", cache.GetStatus(Scope).PolicyVersion);
+    }
+
+    /// <summary>
+    /// A configured cache does not silently permit an outage when degraded use is disabled.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DefaultPolicyDeniesOutageDespiteCachedAllow()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        cache.Set(Scope, Context(), WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByDirectPermission,
+            permissionKey: "projects.edit") with { PolicyVersion = "policy-7" });
+        var handler = new StubHandler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var evaluator = CreateEvaluator(handler, cache: cache);
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+        Assert.Equal(1, handler.CallCount);
+    }
+
+    /// <summary>
+    /// Permission fallback does not authorize a policy operation during an outage.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DegradedPolicyIsSelectedPerOperation()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var context = WolfAuthEvaluationContext.ForPolicy(Subject(), "projects.policy");
+        cache.Set(Scope, context, WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByRole, policyKey: "projects.policy")
+            with { PolicyVersion = "policy-7" });
+        var handler = new StubHandler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var evaluator = CreateEvaluator(handler, cache: cache, options: new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
+
+        var result = await evaluator.CanAsync(context);
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+    }
+
+    /// <summary>
+    /// Even an explicitly configured fallback cannot allow without a matching cache entry.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DegradedPolicyWithoutMatchingCacheDenies()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var evaluator = CreateEvaluator(handler, options: new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope,
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+    }
+
+    /// <summary>
+    /// Authentication failures never reuse a cached allow as a degraded decision.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_RemoteAuthenticationFailureDoesNotUseCache()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        cache.Set(Scope, Context(), WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByDirectPermission,
+            permissionKey: "projects.edit") with { PolicyVersion = "policy-7" });
+        var handler = new StubHandler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.Forbidden)));
+        var evaluator = CreateEvaluator(handler, cache: cache, options: new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+    }
+
+    /// <summary>
+    /// Missing service credentials cannot use the cached degraded path even when the circuit is open.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_MissingCredentialDeniesBeforeOpenCircuitFallback()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        cache.Set(Scope, Context(), WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByDirectPermission,
+            permissionKey: "projects.edit") with { PolicyVersion = "policy-7" });
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        Assert.True(circuit.TryEnter(out var generation));
+        circuit.Fail(generation);
+        var handler = new StubHandler(_ => throw new InvalidOperationException("No request expected."));
+        var evaluator = CreateEvaluator(handler, token: null, cache: cache, circuit: circuit,
+            options: new WolfAuthRemoteClientOptions
+            {
+                Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+                PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+            });
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    /// <summary>
+    /// A policy host's invalid-store response never activates cached fallback.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_BadGatewayDoesNotUseDegradedCache()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        cache.Set(Scope, Context(), WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByDirectPermission,
+            permissionKey: "projects.edit") with { PolicyVersion = "policy-7" });
+        var handler = new StubHandler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.BadGateway)));
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(handler, cache: cache, circuit: circuit,
+            options: new WolfAuthRemoteClientOptions
+            {
+                Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+                PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+            });
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// Malformed decision JSON denies without opening a cache-eligible outage circuit.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_MalformedDecisionJsonFailsClosed()
+    {
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(
+            JsonResponse("{invalid"))), circuit: circuit);
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, result.Reason);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// A credential-provider parsing error denies before entering the circuit.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_CredentialProviderJsonErrorFailsClosed()
+    {
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(new StubHandler(_ => throw new InvalidOperationException()),
+            circuit: circuit, tokenProvider: new ThrowingTokenProvider(new JsonException()));
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, result.Reason);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// A credential-provider transport error denies before entering the circuit.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_CredentialProviderTransportErrorFailsClosed()
+    {
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(new StubHandler(_ => throw new InvalidOperationException()),
+            circuit: circuit, tokenProvider: new ThrowingTokenProvider(new HttpRequestException()));
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+        Assert.Equal("closed", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// A malformed remote decision cannot be replaced with a cached allow.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_InvalidRemoteResponseDoesNotUseDegradedCache()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        cache.Set(Scope, Context(), WolfAuthEvaluationResult.Allow(
+            WolfAuthEvaluationReason.AllowedByDirectPermission,
+            permissionKey: "projects.edit") with { PolicyVersion = "policy-7" });
+        var handler = new StubHandler(_ => Task.FromResult(JsonResponse(
+            AllowedDecision.Replace("tenant-a", "tenant-b", StringComparison.Ordinal))));
+        var evaluator = CreateEvaluator(handler, cache: cache, options: new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, result.Reason);
+    }
+
+    /// <summary>
+    /// A decision overtaken by assignment invalidation cannot authorize or repopulate the cache.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DeniesDecisionOvertakenByInvalidation()
+    {
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var handler = new StubHandler(_ =>
+        {
+            cache.Clear(Scope);
+            return Task.FromResult(JsonResponse(AllowedDecision));
+        });
+        var evaluator = CreateEvaluator(handler, cache: cache);
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, result.Reason);
+        Assert.Equal(0, cache.GetStatus(Scope).EntryCount);
+    }
+
+    /// <summary>
+    /// An open circuit denies without another transport call under the default policy.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_OpenCircuitSkipsRemoteCall()
+    {
+        var handler = new StubHandler(_ => Task.FromResult(
+            new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(handler, circuit: circuit);
+
+        var first = await evaluator.CanAsync(Context());
+        var second = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, first.Reason);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, second.Reason);
+        Assert.Equal(1, handler.CallCount);
+        Assert.Equal("open", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// A bounded decision timeout denies and contributes to the circuit threshold.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_TimeoutFailsClosed()
+    {
+        var circuit = new WolfAuthRemoteCircuitBreaker(1, TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(new TimeoutHandler(), circuit: circuit,
+            options: new WolfAuthRemoteClientOptions
+            { Scope = Scope, DecisionTimeout = TimeSpan.FromMilliseconds(20) });
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
+        Assert.Equal("open", circuit.GetStatus().State);
+    }
+
+    /// <summary>
+    /// A caller cancellation is propagated rather than treated as a degraded decision.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_PropagatesCallerCancellation()
+    {
+        var evaluator = CreateEvaluator(new TimeoutHandler());
+        using var cancellation = new CancellationTokenSource();
+        cancellation.Cancel();
+
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () =>
+            await evaluator.CanAsync(Context(), cancellation.Token));
+    }
+
+    /// <summary>
+    /// Invalid resilience settings cannot be installed in the shared evaluator.
+    /// </summary>
+    [Theory]
+    [InlineData("timeout")]
+    [InlineData("threshold")]
+    [InlineData("duration")]
+    [InlineData("missing-cache")]
+    [InlineData("invalid-policy")]
+    [InlineData("invalid-policy-operation")]
+    [InlineData("missing-policy-cache")]
+    public void AddWolfAuthRemote_RejectsInvalidResilienceOptions(string variant)
+    {
+        var options = new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope,
+            DecisionTimeout = variant == "timeout" ? TimeSpan.Zero : TimeSpan.FromSeconds(1),
+            CircuitFailureThreshold = variant == "threshold" ? 0 : 3,
+            CircuitOpenDuration = variant == "duration" ? TimeSpan.Zero : TimeSpan.FromSeconds(30),
+            PermissionDegradedPolicy = variant == "invalid-policy"
+                ? (WolfAuthRemoteDegradedPolicy)99
+                : variant == "missing-cache" ? WolfAuthRemoteDegradedPolicy.UseCachedDecision
+                : WolfAuthRemoteDegradedPolicy.Deny,
+            PolicyDegradedPolicy = variant == "invalid-policy-operation"
+                ? (WolfAuthRemoteDegradedPolicy)99
+                : variant == "missing-policy-cache" ? WolfAuthRemoteDegradedPolicy.UseCachedDecision
+                : WolfAuthRemoteDegradedPolicy.Deny
+        };
+
+        var services = new ServiceCollection();
+        services.AddWolfAuth();
+
+        Assert.ThrowsAny<ArgumentException>(() => services.AddWolfAuthRemote(options));
     }
 
     /// <summary>
@@ -645,7 +969,10 @@ public sealed class WolfAuthRemoteEvaluatorTests
     [Fact]
     public async Task AddWolfAuthRemote_AuditsEveryCachedDecisionDurably()
     {
-        var handler = new StubHandler(_ => Task.FromResult(JsonResponse(AllowedDecision)));
+        var calls = 0;
+        var handler = new StubHandler(_ => Task.FromResult(++calls == 1
+            ? JsonResponse(AllowedDecision)
+            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
         var audit = new RecordingDecisionAuditStore();
         var services = new ServiceCollection();
         services.AddWolfAuth(wolf => wolf.Registry.AddPermission("projects.edit"));
@@ -653,7 +980,10 @@ public sealed class WolfAuthRemoteEvaluatorTests
         services.AddSingleton<IWolfAuthRemoteServiceTokenProvider>(
             new StubTokenProvider("test-service-token"));
         services.AddWolfAuthRemote(new WolfAuthRemoteClientOptions
-        { Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1) });
+        {
+            Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
         services.AddHttpClient<WolfAuthRemoteEvaluator>(client =>
                 client.BaseAddress = new Uri("https://policy.example.test/"))
             .ConfigurePrimaryHttpMessageHandler(() => handler);
@@ -664,21 +994,25 @@ public sealed class WolfAuthRemoteEvaluatorTests
         await evaluator.CanAsync(Context());
         await evaluator.CanAsync(Context());
 
-        Assert.Equal(1, handler.CallCount);
+        Assert.Equal(2, handler.CallCount);
         Assert.Equal(2, audit.Records.Count);
         Assert.All(audit.Records, record =>
         {
             Assert.Equal((WolfAuthSubjectId)"subject-1", record.ActorSubjectId);
-            Assert.Equal("AllowedByDirectPermission", record.Metadata["reason"]);
             Assert.Equal("policy-7", record.Metadata["policyVersion"]);
         });
+        Assert.Equal("AllowedByDirectPermission", audit.Records[0].Metadata["reason"]);
+        Assert.Equal("AllowedByDegradedCache", audit.Records[1].Metadata["reason"]);
     }
 
-    private static WolfAuthRemoteEvaluator CreateEvaluator(StubHandler handler,
+    private static WolfAuthRemoteEvaluator CreateEvaluator(HttpMessageHandler handler,
         string? token = "test-service-token", WolfAuthRemoteScope? scope = null,
-        WolfAuthRemoteDecisionCache? cache = null) =>
+        WolfAuthRemoteDecisionCache? cache = null, WolfAuthRemoteClientOptions? options = null,
+        WolfAuthRemoteCircuitBreaker? circuit = null,
+        IWolfAuthRemoteServiceTokenProvider? tokenProvider = null) =>
         new(new HttpClient(handler) { BaseAddress = new Uri("https://policy.example.test/") },
-            new WolfAuthRemoteClientOptions { Scope = scope ?? Scope }, new StubTokenProvider(token), cache);
+            options ?? new WolfAuthRemoteClientOptions { Scope = scope ?? Scope },
+            tokenProvider ?? new StubTokenProvider(token), cache, circuit);
 
     private static WolfAuthSubject Subject() => new()
     { SubjectId = "subject-1", Provider = "test", ExternalUserId = "subject-1" };
@@ -699,6 +1033,12 @@ public sealed class WolfAuthRemoteEvaluatorTests
         /// <inheritdoc />
         public ValueTask<string?> GetBearerTokenAsync(CancellationToken cancellationToken = default) =>
             ValueTask.FromResult(token);
+    }
+
+    private sealed class ThrowingTokenProvider(Exception exception) : IWolfAuthRemoteServiceTokenProvider
+    {
+        public ValueTask<string?> GetBearerTokenAsync(CancellationToken cancellationToken = default) =>
+            ValueTask.FromException<string?>(exception);
     }
 
     private sealed class RecordingDecisionAuditStore : IWolfAuthDecisionAuditStore
@@ -730,6 +1070,16 @@ public sealed class WolfAuthRemoteEvaluatorTests
         {
             CallCount++;
             return reply(request);
+        }
+    }
+
+    private sealed class TimeoutHandler : HttpMessageHandler
+    {
+        protected override async Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            await Task.Delay(Timeout.InfiniteTimeSpan, cancellationToken);
+            throw new InvalidOperationException("The timeout handler must be cancelled.");
         }
     }
 }

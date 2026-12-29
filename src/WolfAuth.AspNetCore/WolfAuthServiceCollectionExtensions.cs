@@ -22,10 +22,23 @@ public static class WolfAuthServiceCollectionExtensions
     {
         ArgumentNullException.ThrowIfNull(services);
         ArgumentNullException.ThrowIfNull(options);
+        if (options.DecisionTimeout <= TimeSpan.Zero ||
+            options.CircuitFailureThreshold <= 0 || options.CircuitOpenDuration <= TimeSpan.Zero)
+            throw new ArgumentOutOfRangeException(nameof(options),
+                "Remote decision timeout, failure threshold and circuit duration must be positive.");
+        if (!Enum.IsDefined(options.PermissionDegradedPolicy) ||
+            !Enum.IsDefined(options.PolicyDegradedPolicy) ||
+            options.DecisionCacheTimeToLive is null &&
+            (options.PermissionDegradedPolicy == WolfAuthRemoteDegradedPolicy.UseCachedDecision ||
+             options.PolicyDegradedPolicy == WolfAuthRemoteDegradedPolicy.UseCachedDecision))
+            throw new ArgumentException("Cached degraded decisions require a configured decision cache.",
+                nameof(options));
         if (options.DecisionCacheTimeToLive is { } lifetime)
         {
             services.TryAddSingleton(new WolfAuthRemoteDecisionCache(lifetime));
         }
+        services.TryAddSingleton(new WolfAuthRemoteCircuitBreaker(
+            options.CircuitFailureThreshold, options.CircuitOpenDuration));
         services.Replace(ServiceDescriptor.Singleton(options));
         services.AddHttpClient<WolfAuthRemoteEvaluator>();
         services.Replace(ServiceDescriptor.Scoped<IWolfAuthEvaluator>(serviceProvider =>
