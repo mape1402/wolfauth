@@ -37,6 +37,7 @@
   </ItemGroup>
 
   <ItemGroup>
+    <ProjectReference Include="..\..\samples\WolfAuth.EntraIdWebSite\WolfAuth.EntraIdWebSite.csproj" />
     <ProjectReference Include="..\..\src\WolfAuth.AspNetCore\WolfAuth.AspNetCore.csproj" />
     <ProjectReference Include="..\..\src\WolfAuth.EntityFrameworkCore\WolfAuth.EntityFrameworkCore.csproj" />
     <ProjectReference Include="..\..\src\WolfAuth.Microsoft.EntraId\WolfAuth.Microsoft.EntraId.csproj" />

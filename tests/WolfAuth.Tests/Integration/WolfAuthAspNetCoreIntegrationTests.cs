@@ -13,6 +13,7 @@ using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Options;
 using WolfAuth.AspNetCore;
 using WolfAuth.EntityFrameworkCore;
+using WolfAuth.EntraIdWebSite;
 using HttpJsonOptions = Microsoft.AspNetCore.Http.Json.JsonOptions;
 
 namespace WolfAuth.Tests.Integration;
@@ -113,6 +114,27 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.True(access.IsKnownSubject);
         Assert.Equal("Test Subject", access.Subject.DisplayName);
         Assert.True(access.HasPermission(ContractPermission));
+    }
+
+    /// <summary>
+    /// Verifies the existing dashboard displays permissions from the configured EF store.
+    /// </summary>
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task SampleDashboard_RendersPersistedEffectiveAccess(bool grantProtectedPermission)
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission, StorageBackend.EntityFramework);
+        using var client = server.CreateClient();
+        var jsonOptions = server.Services.GetRequiredService<IOptions<HttpJsonOptions>>().Value.SerializerOptions;
+        var access = await client.GetFromJsonAsync<WolfAuthEffectiveAccess>(
+            "/security/subjects/subject-1/effective-access", jsonOptions);
+
+        Assert.NotNull(access);
+        var html = new EntraIdPageRenderer().Dashboard(TestPrincipal("subject-1"), access.Subject, access);
+        Assert.Contains("Test Subject", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("In-memory control", html, StringComparison.Ordinal);
+        Assert.Equal(grantProtectedPermission, html.Contains(ContractPermission, StringComparison.Ordinal));
     }
 
     /// <summary>
