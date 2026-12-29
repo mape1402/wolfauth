@@ -49,6 +49,14 @@ The host creates and applies migrations for `WolfAuthDbContext`. WolfAuth uses t
 
 With EF Core configured, the existing `GET /wolfauth/subjects/{subjectId}/effective-access` endpoint reads from the selected store when the host uses the default `MapWolfAuthAdminApi` route prefix. Apply the host's administration policy to that route group. Host pages can render the same `WolfAuthEffectiveAccess` snapshot from `IWolfAuthAdministrationService`, as the Entra ID sample dashboard does for its signed-in subject. A provider configuration failure or a policy evaluator error aborts authorization and is handled by the host's error pipeline.
 
+After the host has registered its own administrator authorization policy, it may opt in to the read-only local-state API and page:
+
+```csharp
+app.MapWolfAuthLocalStateApi("HostAdminPolicy");
+```
+
+`GET /wolfauth/local-state/` returns JSON by default and an encoded HTML view when the client requests `Accept: text/html`. It shows persisted subjects, teams, memberships, role and permission definitions, assignments, resource owners and recent audit; the policy is required for both representations. This route requires the EF local-state reader and fails closed if the host omits it. Hosts own additive migrations for teams, memberships, roles, permissions and resource ownership before enabling these operations.
+
 ## Remaining Future Work
 
 The implementation deliberately keeps some areas at foundation level:

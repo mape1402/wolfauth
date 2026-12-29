@@ -43,6 +43,7 @@ public sealed class WolfAuthEntityFrameworkRegistrationTests
         Assert.Same(store, Assert.Single(scopedServices.GetServices<IWolfAuthTeamStore>()));
         Assert.Same(store, Assert.Single(scopedServices.GetServices<IWolfAuthCatalogStore>()));
         Assert.Same(store, Assert.Single(scopedServices.GetServices<IWolfAuthResourceOwnershipStore>()));
+        Assert.Same(store, Assert.Single(scopedServices.GetServices<IWolfAuthLocalStateReader>()));
         Assert.Same(store, Assert.Single(scopedServices.GetServices<IWolfAuthAuditStore>()));
         Assert.Same(store, Assert.Single(scopedServices.GetServices<IWolfAuthUnitOfWork>()));
         Assert.NotSame(store, secondScope.ServiceProvider.GetRequiredService<IWolfAuthAuthorizationStore>());

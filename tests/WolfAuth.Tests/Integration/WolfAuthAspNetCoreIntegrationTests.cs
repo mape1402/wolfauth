@@ -1,6 +1,7 @@
 using System.Net;
 using System.Net.Http.Json;
 using System.Security.Claims;
+using System.Text.Json;
 using System.Text.Encodings.Web;
 using Microsoft.AspNetCore.Authentication;
 using Microsoft.AspNetCore.Builder;
@@ -23,6 +24,61 @@ namespace WolfAuth.Tests.Integration;
 /// </summary>
 public sealed class WolfAuthAspNetCoreIntegrationTests
 {
+    /// <summary>
+    /// Verifies the local-state API denies non-admins and exposes committed data to admins.
+    /// </summary>
+    [Fact]
+    public async Task LocalStateApi_RequiresAdminPolicyAndDisplaysPersistedData()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: true, StorageBackend.EntityFramework);
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            var store = scope.ServiceProvider.GetRequiredService<IWolfAuthTeamStore>();
+            await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "ops", DisplayName = "<Operations>" });
+            await scope.ServiceProvider.GetRequiredService<IWolfAuthUnitOfWork>().CommitAsync();
+            await scope.ServiceProvider.GetRequiredService<IWolfAuthResourceOwnershipStore>()
+                .CreateOwnershipAsync(new WolfAuthResourceOwnership
+                { ResourceKey = "project:42", TeamKey = "ops" }, "subject-1", "Initial assignment", "policy-1");
+            await scope.ServiceProvider.GetRequiredService<IWolfAuthUnitOfWork>().CommitAsync();
+        }
+
+        using var client = server.CreateClient();
+        Assert.Equal(HttpStatusCode.Forbidden,
+            (await client.GetAsync("/security/local-state/")).StatusCode);
+
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
+        using var apiResponse = await client.GetAsync("/security/local-state/");
+        Assert.Equal(HttpStatusCode.OK, apiResponse.StatusCode);
+        using var json = await apiResponse.Content.ReadFromJsonAsync<JsonDocument>();
+        Assert.Equal("ops", json!.RootElement.GetProperty("teams")[0].GetProperty("teamKey").GetString());
+        Assert.Single(json.RootElement.GetProperty("subjects").EnumerateArray());
+        Assert.Equal("project:42", json.RootElement.GetProperty("resourceOwnerships")[0].GetProperty("resourceKey").GetString());
+
+        using var pageRequest = new HttpRequestMessage(HttpMethod.Get, "/security/local-state/");
+        pageRequest.Headers.Accept.ParseAdd("text/html");
+        using var pageResponse = await client.SendAsync(pageRequest);
+        var html = await pageResponse.Content.ReadAsStringAsync();
+        Assert.Equal(HttpStatusCode.OK, pageResponse.StatusCode);
+        Assert.Contains("&lt;Operations&gt;", html, StringComparison.Ordinal);
+        Assert.Contains("Initial assignment", html, StringComparison.Ordinal);
+        Assert.Contains("policy-1", html, StringComparison.Ordinal);
+        Assert.DoesNotContain("<Operations>", html, StringComparison.Ordinal);
+    }
+
+    /// <summary>
+    /// Verifies local state cannot be served without a configured local reader.
+    /// </summary>
+    [Fact]
+    public async Task LocalStateApi_FailsClosedWithoutLocalStore()
+    {
+        using var server = await CreateServerAsync(grantProtectedPermission: false, StorageBackend.Default);
+        using var client = server.CreateClient();
+        client.DefaultRequestHeaders.Add("X-Test-Admin", "true");
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            client.GetAsync("/security/local-state/"));
+    }
+
     private const string ContractPermission = "contracts.events.view";
     private const string UnavailablePolicy = "contracts.policy.unavailable";
 
@@ -201,6 +257,8 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                         [new WolfAuthStoredSubject { Subject = defaultStoreSubject }],
                         storage == StorageBackend.Default ? assignments : [permission]);
                 });
+                services.AddAuthorization(options =>
+                    options.AddPolicy("local-admin", policy => policy.RequireClaim("admin", "true")));
                 services.AddSingleton<IWolfAuthPolicyEvaluator, UnavailablePolicyEvaluator>();
 
                 if (storage == StorageBackend.EntityFramework)
@@ -226,6 +284,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
                         .MapGet("/policy-protected", () => Results.Ok())
                         .RequireAuthorization(codec.CreatePolicyPolicyName(UnavailablePolicy));
                     endpoints.MapWolfAuthAdminApi("/security");
+                    endpoints.MapWolfAuthLocalStateApi("local-admin", "/security/local-state");
                 });
             });
 
@@ -282,13 +341,17 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
     /// Creates an authenticated test principal.
     /// </summary>
     /// <param name="subjectId">The subject identifier.</param>
+    /// <param name="isAdmin">Whether the test principal has administrator access.</param>
     /// <returns>The authenticated test principal.</returns>
-    private static ClaimsPrincipal TestPrincipal(string subjectId)
+    private static ClaimsPrincipal TestPrincipal(string subjectId, bool isAdmin = false)
     {
-        return new ClaimsPrincipal(new ClaimsIdentity(
-        [
-            new Claim("sub", subjectId)
-        ], "test"));
+        var claims = new List<Claim> { new("sub", subjectId) };
+        if (isAdmin)
+        {
+            claims.Add(new Claim("admin", "true"));
+        }
+
+        return new ClaimsPrincipal(new ClaimsIdentity(claims, "test"));
     }
 
     /// <summary>
@@ -348,7 +411,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         protected override Task<AuthenticateResult> HandleAuthenticateAsync()
         {
             var ticket = new AuthenticationTicket(
-                TestPrincipal("subject-1"),
+                TestPrincipal("subject-1", Request.Headers["X-Test-Admin"] == "true"),
                 Scheme.Name);
 
             return Task.FromResult(AuthenticateResult.Success(ticket));

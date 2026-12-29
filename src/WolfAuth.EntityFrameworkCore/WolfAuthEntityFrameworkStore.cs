@@ -13,6 +13,7 @@ public sealed class WolfAuthEntityFrameworkStore :
     IWolfAuthTeamStore,
     IWolfAuthCatalogStore,
     IWolfAuthResourceOwnershipStore,
+    IWolfAuthLocalStateReader,
     IWolfAuthAuditStore,
     IWolfAuthUnitOfWork
 {
@@ -425,6 +426,52 @@ public sealed class WolfAuthEntityFrameworkStore :
         entity.TeamKey = newTeamKey;
         StageOwnershipAudit(WolfAuthAuditAction.ResourceOwnershipTransferred, resourceKey,
             expectedTeamKey, newTeamKey, actorSubjectId, reason, policyVersion);
+    }
+
+    /// <inheritdoc />
+    public async ValueTask<WolfAuthLocalStateSnapshot> ReadLocalStateAsync(
+        CancellationToken cancellationToken = default)
+    {
+        var subjects = await _dbContext.Subjects.AsNoTracking()
+            .OrderBy(subject => subject.SubjectId).ToArrayAsync(cancellationToken);
+        var teams = await _dbContext.Teams.AsNoTracking()
+            .OrderBy(team => team.TeamKey).ToArrayAsync(cancellationToken);
+        var memberships = await _dbContext.TeamMemberships.AsNoTracking()
+            .OrderBy(membership => membership.TeamKey).ThenBy(membership => membership.SubjectId)
+            .ToArrayAsync(cancellationToken);
+        var permissions = await _dbContext.Permissions.AsNoTracking()
+            .OrderBy(permission => permission.PermissionKey).ToArrayAsync(cancellationToken);
+        var roles = await _dbContext.Roles.AsNoTracking()
+            .OrderBy(role => role.RoleKey).ToArrayAsync(cancellationToken);
+        var assignments = await _dbContext.Assignments.AsNoTracking()
+            .OrderBy(assignment => assignment.AssignmentId).ToArrayAsync(cancellationToken);
+        var owners = await _dbContext.ResourceOwnerships.AsNoTracking()
+            .OrderBy(ownership => ownership.ResourceKey).ToArrayAsync(cancellationToken);
+
+        return new WolfAuthLocalStateSnapshot
+        {
+            Subjects = subjects.Select(ToStoredSubject).ToArray(),
+            Teams = teams.Select(team => new WolfAuthTeam
+            {
+                TeamKey = team.TeamKey,
+                DisplayName = team.DisplayName,
+                IsActive = team.IsActive
+            }).ToArray(),
+            TeamMemberships = memberships.Select(membership => new WolfAuthTeamMembership
+            {
+                TeamKey = membership.TeamKey,
+                SubjectId = new WolfAuthSubjectId(membership.SubjectId)
+            }).ToArray(),
+            Permissions = permissions.Select(ReadPermission).ToArray(),
+            Roles = roles.Select(ReadRole).ToArray(),
+            Assignments = assignments.Select(ToAssignment).ToArray(),
+            ResourceOwnerships = owners.Select(ownership => new WolfAuthResourceOwnership
+            {
+                ResourceKey = ownership.ResourceKey,
+                TeamKey = ownership.TeamKey
+            }).ToArray(),
+            RecentAudit = await GetRecentAsync(cancellationToken: cancellationToken)
+        };
     }
 
     private async ValueTask RequireActiveTeamAsync(string teamKey, CancellationToken cancellationToken)
