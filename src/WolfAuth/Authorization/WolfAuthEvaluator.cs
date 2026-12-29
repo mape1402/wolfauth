@@ -182,7 +182,9 @@ public sealed class WolfAuthEvaluator : IWolfAuthEvaluator
                 context.ScopeKey, permissionKey) with { EffectiveAccess = effectiveAccess };
         }
 
-        if (effectiveAccess.RoleKeys.Contains(WolfAuthRoleKey.Administrator))
+        if (effectiveAccess.Permissions.Any(grant =>
+            grant.RoleKey == WolfAuthRoleKey.Administrator &&
+            (grant.ScopeKey == WolfAuthScopeKey.Global || grant.ScopeKey == context.ScopeKey)))
         {
             return WolfAuthEvaluationResult.Allow(
                 WolfAuthEvaluationReason.AllowedByAdministratorOverride,

@@ -7,16 +7,22 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
 {
     private readonly IWolfAuthEvaluator _inner;
     private readonly IWolfAuthAuditStore _auditStore;
+    private readonly IWolfAuthDecisionAuditStore? _decisionAuditStore;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthAuditingEvaluator"/> class.
     /// </summary>
     /// <param name="inner">The evaluator to decorate.</param>
     /// <param name="auditStore">The audit store that receives decision records.</param>
-    public WolfAuthAuditingEvaluator(IWolfAuthEvaluator inner, IWolfAuthAuditStore auditStore)
+    /// <param name="decisionAuditStore">An optional durable store for request-time decisions.</param>
+    public WolfAuthAuditingEvaluator(
+        IWolfAuthEvaluator inner,
+        IWolfAuthAuditStore auditStore,
+        IWolfAuthDecisionAuditStore? decisionAuditStore = null)
     {
         _inner = inner;
         _auditStore = auditStore;
+        _decisionAuditStore = decisionAuditStore;
     }
 
     /// <inheritdoc />
@@ -25,7 +31,15 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
         CancellationToken cancellationToken = default)
     {
         var result = await _inner.CanAsync(context, cancellationToken);
-        await _auditStore.AppendAsync(CreateAuditRecord(context, result), cancellationToken);
+        var record = CreateAuditRecord(context, result);
+        if (_decisionAuditStore is null)
+        {
+            await _auditStore.AppendAsync(record, cancellationToken);
+        }
+        else
+        {
+            await _decisionAuditStore.AppendDecisionAsync(record, cancellationToken);
+        }
         return result;
     }
 

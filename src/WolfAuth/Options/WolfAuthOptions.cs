@@ -6,6 +6,11 @@ namespace WolfAuth;
 public sealed class WolfAuthOptions
 {
     /// <summary>
+    /// Gets or sets the host policy version recorded on authorization decisions.
+    /// </summary>
+    public string? PolicyVersion { get; set; }
+
+    /// <summary>
     /// Gets or sets a value indicating whether authenticated subjects must be provisioned before receiving access.
     /// </summary>
     public bool RequireKnownSubject { get; set; } = true;

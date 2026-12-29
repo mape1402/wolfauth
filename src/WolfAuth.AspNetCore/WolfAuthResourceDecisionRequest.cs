@@ -16,11 +16,6 @@ public sealed record WolfAuthResourceDecisionRequest
     public required string ResourceKey { get; init; }
 
     /// <summary>
-    /// Gets the host policy version used for the decision.
-    /// </summary>
-    public required string PolicyVersion { get; init; }
-
-    /// <summary>
     /// Gets the requested scope, or global when omitted.
     /// </summary>
     public WolfAuthScopeKey ScopeKey { get; init; } = WolfAuthScopeKey.Global;

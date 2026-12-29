@@ -119,6 +119,7 @@ public static class WolfAuthServiceCollectionExtensions
 
         return new WolfAuthAuditingEvaluator(
             evaluator,
-            serviceProvider.GetRequiredService<IWolfAuthAuditStore>());
+            serviceProvider.GetRequiredService<IWolfAuthAuditStore>(),
+            serviceProvider.GetService<IWolfAuthDecisionAuditStore>());
     }
 }
