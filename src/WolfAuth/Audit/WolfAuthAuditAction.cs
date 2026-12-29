@@ -28,5 +28,15 @@ public enum WolfAuthAuditAction
     /// <summary>
     /// An authorization decision was evaluated.
     /// </summary>
-    AuthorizationEvaluated = 4
+    AuthorizationEvaluated = 4,
+
+    /// <summary>
+    /// Initial ownership was assigned to a team.
+    /// </summary>
+    ResourceOwnershipCreated = 5,
+
+    /// <summary>
+    /// Resource ownership was transferred between teams.
+    /// </summary>
+    ResourceOwnershipTransferred = 6
 }

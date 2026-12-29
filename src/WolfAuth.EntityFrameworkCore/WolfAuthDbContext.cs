@@ -46,6 +46,11 @@ public sealed class WolfAuthDbContext : DbContext
     public DbSet<WolfAuthRoleEntity> Roles => Set<WolfAuthRoleEntity>();
 
     /// <summary>
+    /// Gets persisted resource ownership.
+    /// </summary>
+    public DbSet<WolfAuthResourceOwnershipEntity> ResourceOwnerships => Set<WolfAuthResourceOwnershipEntity>();
+
+    /// <summary>
     /// Gets persisted assignments.
     /// </summary>
     public DbSet<WolfAuthAssignmentEntity> Assignments => Set<WolfAuthAssignmentEntity>();
@@ -112,6 +117,15 @@ public sealed class WolfAuthDbContext : DbContext
             entity.HasKey(role => role.RoleKey);
             entity.Property(role => role.RoleKey).HasMaxLength(200);
             entity.Property(role => role.DefinitionJson).IsRequired();
+        });
+
+        modelBuilder.Entity<WolfAuthResourceOwnershipEntity>(entity =>
+        {
+            entity.HasKey(ownership => ownership.ResourceKey);
+            entity.Property(ownership => ownership.ResourceKey).HasMaxLength(300);
+            entity.Property(ownership => ownership.TeamKey).HasMaxLength(200);
+            entity.Property(ownership => ownership.TeamKey).IsConcurrencyToken();
+            entity.HasIndex(ownership => ownership.TeamKey);
         });
 
         modelBuilder.Entity<WolfAuthAuditRecordEntity>(entity =>
