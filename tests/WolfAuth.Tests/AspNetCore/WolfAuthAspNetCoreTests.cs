@@ -366,6 +366,37 @@ public sealed class WolfAuthAspNetCoreTests
     }
 
     /// <summary>
+    /// Verifies both authorization handlers pass the host's typed resource to WolfAuth.
+    /// </summary>
+    [Fact]
+    public async Task AuthorizationHandlers_UseTrustedHttpResourceReference()
+    {
+        var resource = new WolfAuthResourceReference
+        {
+            ResourceKey = "contract:42",
+            ResourceType = "contract",
+            ResourceId = "42",
+            OwnerSubjectId = "subject-1",
+            Attributes = new Dictionary<string, string> { ["state"] = "draft" }
+        };
+        var httpContext = new DefaultHttpContext();
+        httpContext.SetWolfAuthResourceReference(resource);
+        var evaluator = new TestEvaluator(WolfAuthEvaluationResult.Allow(WolfAuthEvaluationReason.Allowed));
+        var subjectAccessor = new TestCurrentSubjectAccessor(TestSubject("subject-1"));
+        var permission = new WolfAuthPermissionRequirement("contracts.events.view", WolfAuthScopeKey.Global);
+        var policy = new WolfAuthPolicyRequirement("events.promote", WolfAuthScopeKey.Global);
+
+        await new WolfAuthPermissionAuthorizationHandler(subjectAccessor, evaluator)
+            .HandleAsync(new AuthorizationHandlerContext([permission], new ClaimsPrincipal(), httpContext));
+        Assert.Same(resource, evaluator.LastContext?.ResourceReference);
+
+        await new WolfAuthPolicyAuthorizationHandler(subjectAccessor, evaluator)
+            .HandleAsync(new AuthorizationHandlerContext([policy], new ClaimsPrincipal(), httpContext));
+        Assert.Same(resource, evaluator.LastContext?.ResourceReference);
+        Assert.Same(resource, httpContext.GetWolfAuthResourceReference());
+    }
+
+    /// <summary>
     /// Verifies middleware and application builder extension paths.
     /// </summary>
     [Fact]
@@ -611,11 +642,17 @@ public sealed class WolfAuthAspNetCoreTests
             _result = result;
         }
 
+        /// <summary>
+        /// Gets the most recent evaluation context.
+        /// </summary>
+        public WolfAuthEvaluationContext? LastContext { get; private set; }
+
         /// <inheritdoc />
         public ValueTask<WolfAuthEvaluationResult> CanAsync(
             WolfAuthEvaluationContext context,
             CancellationToken cancellationToken = default)
         {
+            LastContext = context;
             return ValueTask.FromResult(_result);
         }
 
