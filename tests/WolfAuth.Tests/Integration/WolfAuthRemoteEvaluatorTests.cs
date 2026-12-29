@@ -64,6 +64,80 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// Invalid local context and incomplete service scope deny before transport.
+    /// </summary>
+    [Theory]
+    [InlineData("tenant")]
+    [InlineData("environment")]
+    [InlineData("resource")]
+    [InlineData("permission")]
+    [InlineData("policy")]
+    [InlineData("kind")]
+    public async Task CanAsync_DeniesInvalidInputWithoutTransport(string variant)
+    {
+        var handler = new StubHandler(_ => throw new InvalidOperationException("No request expected."));
+        var scope = variant switch
+        {
+            "tenant" => Scope with { TenantKey = "" },
+            "environment" => Scope with { EnvironmentKey = "" },
+            _ => Scope
+        };
+        var context = variant switch
+        {
+            "resource" => Context() with { Resource = new object() },
+            "permission" => Context() with { PermissionKey = null },
+            "policy" => WolfAuthEvaluationContext.ForPolicy(Subject(), "projects.policy")
+                with { PolicyKey = null },
+            "kind" => Context() with { Kind = (WolfAuthEvaluationKind)999 },
+            _ => Context()
+        };
+
+        var result = await CreateEvaluator(handler, scope: scope).CanAsync(context);
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedInvalidRequest, result.Reason);
+        Assert.Equal(0, handler.CallCount);
+    }
+
+    /// <summary>
+    /// A malformed or mismatched server decision never authorizes the caller.
+    /// </summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("subject")]
+    [InlineData("version")]
+    [InlineData("result")]
+    [InlineData("reason")]
+    [InlineData("scope-key")]
+    [InlineData("permission-key")]
+    [InlineData("policy-key")]
+    public async Task CanAsync_DeniesInvalidDecisionContract(string variant)
+    {
+        var body = variant switch
+        {
+            "null" => "null",
+            "subject" => AllowedDecision.Replace("subject-1", "subject-2", StringComparison.Ordinal),
+            "version" => AllowedDecision.Replace("policy-7", "", StringComparison.Ordinal),
+            "result" => AllowedDecision.Replace(
+                "\"result\":{\"isAllowed\":true,\"reason\":1,\"scopeKey\":\"global\",\"permissionKey\":\"projects.edit\"}",
+                "\"result\":null", StringComparison.Ordinal),
+            "reason" => AllowedDecision.Replace("\"reason\":1", "\"reason\":999",
+                StringComparison.Ordinal),
+            "scope-key" => AllowedDecision.Replace("\"scopeKey\":\"global\"",
+                "\"scopeKey\":\"project:other\"", StringComparison.Ordinal),
+            "permission-key" => AllowedDecision.Replace("\"permissionKey\":\"projects.edit\"",
+                "\"permissionKey\":\"other.permission\"", StringComparison.Ordinal),
+            _ => AllowedDecision.Replace("\"permissionKey\":\"projects.edit\"",
+                "\"permissionKey\":\"projects.edit\",\"policyKey\":\"other.policy\"",
+                StringComparison.Ordinal)
+        };
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, result.Reason);
+    }
+
+    /// <summary>
     /// Verifies a response for a different tenant cannot authorize the caller.
     /// </summary>
     [Fact]
@@ -184,6 +258,48 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// Missing service configuration, failed transport and invalid access receipts fail closed.
+    /// </summary>
+    [Theory]
+    [InlineData("scope")]
+    [InlineData("credential")]
+    [InlineData("status")]
+    [InlineData("null")]
+    [InlineData("subject")]
+    [InlineData("transport")]
+    [InlineData("malformed")]
+    [InlineData("timeout")]
+    [InlineData("access")]
+    public async Task GetEffectiveAccessAsync_RejectsUnavailableOrInvalidService(string variant)
+    {
+        const string body = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"access":{"subject":{"subjectId":"subject-1","provider":"test","externalUserId":"subject-1"},"isKnownSubject":true}}
+            """;
+        var handler = new StubHandler(_ => variant switch
+        {
+            "status" => Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)),
+            "transport" => throw new HttpRequestException("test transport failure"),
+            "timeout" => throw new TaskCanceledException("test service timeout"),
+            "null" => Task.FromResult(JsonResponse("null")),
+            "access" => Task.FromResult(JsonResponse(body.Replace(
+                "\"access\":{\"subject\":{\"subjectId\":\"subject-1\",\"provider\":\"test\",\"externalUserId\":\"subject-1\"},\"isKnownSubject\":true}",
+                "\"access\":null", StringComparison.Ordinal))),
+            "malformed" => Task.FromResult(JsonResponse("{")),
+            "subject" => Task.FromResult(JsonResponse(
+                body.Replace("subject-1", "subject-2", StringComparison.Ordinal))),
+            _ => throw new InvalidOperationException("No request expected.")
+        });
+        var scope = variant == "scope" ? Scope with { EnvironmentKey = "" } : Scope;
+        var token = variant == "credential" ? null : "test-service-token";
+        var evaluator = CreateEvaluator(handler, token, scope);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await evaluator.GetEffectiveAccessAsync(Subject()));
+
+        Assert.Equal(variant is "scope" or "credential" ? 0 : 1, handler.CallCount);
+    }
+
+    /// <summary>
     /// Verifies remote assignment changes carry actor and scope through the versioned admin API.
     /// </summary>
     [Fact]
@@ -248,6 +364,85 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// Invalid administration input and unavailable transport cannot write an assignment.
+    /// </summary>
+    [Theory]
+    [InlineData("scope")]
+    [InlineData("actor")]
+    [InlineData("assignment")]
+    [InlineData("credential")]
+    [InlineData("status")]
+    public async Task UpsertAssignmentAsync_RejectsInvalidOrUnavailableService(string variant)
+    {
+        var handler = new StubHandler(_ => variant == "status"
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))
+            : throw new InvalidOperationException("No request expected."));
+        var scope = variant == "scope" ? Scope with { TenantKey = "" } : Scope;
+        var token = variant == "credential" ? null : "test-service-token";
+        var request = AssignmentRequest() with
+        {
+            ActorSubjectId = variant == "actor" ? (WolfAuthSubjectId?)null : "admin",
+            Assignment = variant == "assignment" ? null! : AssignmentRequest().Assignment
+        };
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await CreateEvaluator(handler, token, scope).UpsertAssignmentAsync(request));
+
+        Assert.Equal(variant == "status" ? 1 : 0, handler.CallCount);
+    }
+
+    /// <summary>
+    /// A remote assignment receipt must retain the scope, actor and requested assignment.
+    /// </summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("actor")]
+    [InlineData("result")]
+    [InlineData("assignment")]
+    [InlineData("missing-assignment")]
+    public async Task UpsertAssignmentAsync_RejectsInvalidReceipt(string variant)
+    {
+        const string valid = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin","result":{"assignment":{"assignmentId":"grant-1","targetKind":0,"subjectId":"subject-1","grantKind":1,"permissionKey":"projects.edit","scopeKey":"global"}}}
+            """;
+        var body = variant switch
+        {
+            "null" => "null",
+            "actor" => valid.Replace("\"actorSubjectId\":\"admin\"",
+                "\"actorSubjectId\":\"other-admin\"", StringComparison.Ordinal),
+            "result" => valid.Replace(
+                "\"result\":{\"assignment\":{\"assignmentId\":\"grant-1\",\"targetKind\":0,\"subjectId\":\"subject-1\",\"grantKind\":1,\"permissionKey\":\"projects.edit\",\"scopeKey\":\"global\"}}",
+                "\"result\":null", StringComparison.Ordinal),
+            "missing-assignment" => valid.Replace(
+                "\"result\":{\"assignment\":{\"assignmentId\":\"grant-1\",\"targetKind\":0,\"subjectId\":\"subject-1\",\"grantKind\":1,\"permissionKey\":\"projects.edit\",\"scopeKey\":\"global\"}}",
+                "\"result\":{}", StringComparison.Ordinal),
+            _ => valid.Replace("\"assignmentId\":\"grant-1\"",
+                "\"assignmentId\":\"other-grant\"", StringComparison.Ordinal)
+        };
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await evaluator.UpsertAssignmentAsync(AssignmentRequest()));
+    }
+
+    /// <summary>
+    /// A remote validation denial remains a failed result for the caller.
+    /// </summary>
+    [Fact]
+    public async Task UpsertAssignmentAsync_ReturnsValidationFailure()
+    {
+        const string body = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin","result":{"validation":{"errors":["Invalid grant."]}}}
+            """;
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        var result = await evaluator.UpsertAssignmentAsync(AssignmentRequest());
+
+        Assert.False(result.Succeeded);
+        Assert.Contains("Invalid grant.", result.Validation?.Errors ?? []);
+    }
+
+    /// <summary>
     /// Verifies remote removal rejects an absent actor before sending a request.
     /// </summary>
     [Fact]
@@ -285,6 +480,66 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// Invalid scope, missing credential and service failure cannot remove an assignment.
+    /// </summary>
+    [Theory]
+    [InlineData("scope")]
+    [InlineData("credential")]
+    [InlineData("status")]
+    public async Task RemoveAssignmentAsync_RejectsUnavailableService(string variant)
+    {
+        var handler = new StubHandler(_ => variant == "status"
+            ? Task.FromResult(new HttpResponseMessage(HttpStatusCode.ServiceUnavailable))
+            : throw new InvalidOperationException("No request expected."));
+        var scope = variant == "scope" ? Scope with { EnvironmentKey = "" } : Scope;
+        var token = variant == "credential" ? null : "test-service-token";
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await CreateEvaluator(handler, token, scope).RemoveAssignmentAsync("grant-1", "admin"));
+
+        Assert.Equal(variant == "status" ? 1 : 0, handler.CallCount);
+    }
+
+    /// <summary>
+    /// A remote removal receipt must match the requested actor and assignment.
+    /// </summary>
+    [Theory]
+    [InlineData("null")]
+    [InlineData("scope")]
+    [InlineData("actor")]
+    [InlineData("assignment")]
+    public async Task RemoveAssignmentAsync_RejectsInvalidReceipt(string variant)
+    {
+        const string valid = """
+            {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin","assignmentId":"grant-1","removed":true}
+            """;
+        var body = variant switch
+        {
+            "null" => "null",
+            "scope" => valid.Replace("tenant-a", "tenant-b", StringComparison.Ordinal),
+            "actor" => valid.Replace("\"actorSubjectId\":\"admin\"",
+                "\"actorSubjectId\":\"other-admin\"", StringComparison.Ordinal),
+            _ => valid.Replace("\"assignmentId\":\"grant-1\"",
+                "\"assignmentId\":\"other-grant\"", StringComparison.Ordinal)
+        };
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(body))));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await evaluator.RemoveAssignmentAsync("grant-1", "admin"));
+    }
+
+    private static WolfAuthAssignmentRequest AssignmentRequest() => new()
+    {
+        ActorSubjectId = "admin",
+        Assignment = new WolfAuthAssignment
+        {
+            AssignmentId = "grant-1", TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1", GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "projects.edit"
+        }
+    };
+
+    /// <summary>
     /// Verifies remote mode replaces the shared evaluator and administration abstractions.
     /// </summary>
     [Fact]
@@ -306,9 +561,10 @@ public sealed class WolfAuthRemoteEvaluatorTests
         Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, result.Reason);
     }
 
-    private static WolfAuthRemoteEvaluator CreateEvaluator(StubHandler handler, string? token = "test-service-token") =>
+    private static WolfAuthRemoteEvaluator CreateEvaluator(StubHandler handler,
+        string? token = "test-service-token", WolfAuthRemoteScope? scope = null) =>
         new(new HttpClient(handler) { BaseAddress = new Uri("https://policy.example.test/") },
-            new WolfAuthRemoteClientOptions { Scope = Scope }, new StubTokenProvider(token));
+            new WolfAuthRemoteClientOptions { Scope = scope ?? Scope }, new StubTokenProvider(token));
 
     private static WolfAuthSubject Subject() => new()
     { SubjectId = "subject-1", Provider = "test", ExternalUserId = "subject-1" };
