@@ -30,6 +30,37 @@ public sealed class WolfAuthAssignmentValidatorTests
     }
 
     /// <summary>
+    /// A registry reporting a key with no definition cannot authorize a new assignment.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_RejectsMissingRegistryDefinitions()
+    {
+        var registry = new WolfAuthPermissionRegistry(
+            new Dictionary<WolfAuthPermissionKey, WolfAuthPermission>
+            { ["contracts.view"] = null! },
+            new Dictionary<WolfAuthRoleKey, WolfAuthRole> { ["reader"] = null! },
+            new Dictionary<WolfAuthPolicyKey, WolfAuthPolicy>());
+        var validator = new WolfAuthAssignmentValidator(registry);
+        var permission = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "permission",
+            TargetKind = WolfAuthAssignmentTargetKind.DefaultAuthenticatedSubject,
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "contracts.view"
+        });
+        var role = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "role",
+            TargetKind = WolfAuthAssignmentTargetKind.DefaultAuthenticatedSubject,
+            GrantKind = WolfAuthAssignmentGrantKind.Role,
+            RoleKey = "reader"
+        });
+
+        Assert.Contains(permission.Errors, error => error.Contains("no definition", StringComparison.Ordinal));
+        Assert.Contains(role.Errors, error => error.Contains("no definition", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Verifies that a role containing a deprecated permission cannot receive new assignments.
     /// </summary>
     [Fact]
@@ -54,6 +85,28 @@ public sealed class WolfAuthAssignmentValidatorTests
         Assert.Contains(result.Errors, error => error.Contains("deprecated", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// A role assignment cannot grant a permission that the current catalog does not define.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_RejectsRoleContainingUnregisteredPermission()
+    {
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddRole("reader", role => role.AddPermission("contracts.removed"))
+            .Build();
+        var validator = new WolfAuthAssignmentValidator(registry);
+
+        var result = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.DefaultAuthenticatedSubject,
+            GrantKind = WolfAuthAssignmentGrantKind.Role,
+            RoleKey = "reader"
+        });
+
+        Assert.Contains(result.Errors, error => error.Contains("unregistered", StringComparison.Ordinal));
+    }
+
 
     /// <summary>
     /// Verifies that resource restrictions require a direct permission grant.
@@ -75,6 +128,46 @@ public sealed class WolfAuthAssignmentValidatorTests
 
         Assert.False(result.IsValid);
         Assert.Contains(result.Errors, error => error.Contains("ResourceKey", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A resource key must be nonempty even on a direct permission grant.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_RejectsBlankResourceKeyOnDirectPermission()
+    {
+        var validator = new WolfAuthAssignmentValidator(Registry());
+        var result = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1",
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "contracts.view",
+            ResourceKey = " "
+        });
+
+        Assert.Contains(result.Errors, error => error.Contains("ResourceKey", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// A direct permission grant may target one concrete resource.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_AllowsResourceKeyOnDirectPermission()
+    {
+        var validator = new WolfAuthAssignmentValidator(Registry());
+        var result = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1",
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "contracts.view",
+            ResourceKey = "contract:42"
+        });
+
+        Assert.True(result.IsValid);
     }
 
 

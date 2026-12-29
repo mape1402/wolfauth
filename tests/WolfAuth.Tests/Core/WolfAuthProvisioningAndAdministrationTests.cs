@@ -384,6 +384,69 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
     }
 
     /// <summary>
+    /// Direct subject assignment queries exclude group grants and other subjects.
+    /// </summary>
+    [Fact]
+    public async Task GetSubjectAssignmentsAsync_ExcludesGroupAndOtherSubjectGrants()
+    {
+        var subject = TestSubject("subject-1");
+        var other = TestSubject("subject-2");
+        var store = new WolfAuthInMemoryPersistenceStore(
+            [new WolfAuthStoredSubject { Subject = subject }, new WolfAuthStoredSubject { Subject = other }],
+            [
+                SubjectPermission("own", subject, "contracts.events.view"),
+                SubjectPermission("other", other, "contracts.events.view"),
+                new WolfAuthAssignment
+                {
+                    AssignmentId = "missing-subject",
+                    TargetKind = WolfAuthAssignmentTargetKind.Subject,
+                    GrantKind = WolfAuthAssignmentGrantKind.Permission,
+                    PermissionKey = "contracts.events.view"
+                },
+                new WolfAuthAssignment
+                {
+                    AssignmentId = "group",
+                    TargetKind = WolfAuthAssignmentTargetKind.ExternalGroup,
+                    ExternalGroupKey = "reviewers",
+                    GrantKind = WolfAuthAssignmentGrantKind.Role,
+                    RoleKey = "reader"
+                }
+            ]);
+        var registry = TestRegistry();
+        var service = new WolfAuthAdministrationService(store,
+            new WolfAuthAssignmentValidator(registry), TestEvaluator(store, registry), store);
+
+        var assignments = await service.GetSubjectAssignmentsAsync(subject.SubjectId);
+
+        Assert.Equal("own", Assert.Single(assignments).AssignmentId);
+    }
+
+    /// <summary>
+    /// The audit record keeps an empty grant key for an unknown grant kind.
+    /// </summary>
+    [Fact]
+    public async Task UpsertAssignmentAsync_AuditsUnknownGrantKindWithoutInventingKey()
+    {
+        var store = new WolfAuthInMemoryPersistenceStore();
+        var registry = TestRegistry();
+        var service = new WolfAuthAdministrationService(store,
+            new WolfAuthAssignmentValidator(registry), TestEvaluator(store, registry), store,
+            auditStore: store);
+        var assignment = new WolfAuthAssignment
+        {
+            AssignmentId = "unknown-kind",
+            TargetKind = WolfAuthAssignmentTargetKind.DefaultAuthenticatedSubject,
+            GrantKind = (WolfAuthAssignmentGrantKind)999
+        };
+
+        var result = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
+        { Assignment = assignment });
+
+        Assert.True(result.Succeeded);
+        Assert.Equal(string.Empty, Assert.Single(await store.GetRecentAsync()).Metadata["grantKey"]);
+    }
+
+    /// <summary>
     /// Verifies that the cached resolver returns cached access until the subject is invalidated.
     /// </summary>
     [Fact]

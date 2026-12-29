@@ -500,6 +500,26 @@ public sealed class WolfAuthEntityFrameworkStoreTests
     }
 
     /// <summary>
+    /// Older unversioned permission documents read as version one, while corrupt negative versions fail.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_ReadsLegacyPermissionVersionAndRejectsNegativeVersion()
+    {
+        await using var dbContext = CreateContext();
+        dbContext.Permissions.AddRange(
+            new WolfAuthPermissionEntity
+            { PermissionKey = "contracts.legacy", DefinitionJson = "{\"Version\":0}" },
+            new WolfAuthPermissionEntity
+            { PermissionKey = "contracts.invalid", DefinitionJson = "{\"Version\":-1}" });
+        await dbContext.SaveChangesAsync();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+
+        Assert.Equal(1, (await store.FindPermissionAsync("contracts.legacy"))?.Version);
+        await Assert.ThrowsAsync<InvalidOperationException>(async () =>
+            await store.FindPermissionAsync("contracts.invalid"));
+    }
+
+    /// <summary>
     /// Verifies catalog updates retain keys and replace definitions.
     /// </summary>
     [Fact]

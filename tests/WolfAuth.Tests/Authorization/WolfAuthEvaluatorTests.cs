@@ -173,6 +173,27 @@ public sealed class WolfAuthEvaluatorTests
         Assert.Equal(WolfAuthEvaluationReason.DeniedResourceMismatch, unspecified.Reason);
     }
 
+    /// <summary>
+    /// A scoped resource grant cannot authorize another resource within the same scope.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_DeniesOtherResourceWithinMatchingScope()
+    {
+        var subject = TestSubject("subject-1");
+        var store = StoreFor(subject)
+            .AddAssignment(SubjectPermission("unrelated", subject, "contracts.events.delete"))
+            .AddAssignment(SubjectPermission("a1", subject, "contracts.events.view", "environment:qa") with
+            { ResourceKey = "contract:42" })
+            .Build();
+        var evaluator = CreateEvaluator(store);
+
+        var result = await evaluator.CanAsync(WolfAuthEvaluationContext.ForPermission(
+            subject, "contracts.events.view", "environment:qa",
+            new WolfAuthResourceReference { ResourceKey = "contract:43" }));
+
+        Assert.Equal(WolfAuthEvaluationReason.DeniedResourceMismatch, result.Reason);
+    }
+
 
     /// <summary>
     /// Verifies that external group mappings grant mapped role permissions.

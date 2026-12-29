@@ -46,6 +46,32 @@ public sealed class WolfAuthRegistryTests
     }
 
     /// <summary>
+    /// Empty, digit-leading, and punctuated namespace segments cannot create permissions.
+    /// </summary>
+    [Theory]
+    [InlineData("", "contracts", "view")]
+    [InlineData("1knowl", "contracts", "view")]
+    [InlineData("knowl", "", "view")]
+    [InlineData("knowl", "contracts", "1view")]
+    [InlineData("knowl", "contracts", "view_read")]
+    public void PermissionKey_RejectsMalformedSegmentShapes(string library, string capability, string action)
+    {
+        Assert.Throws<ArgumentException>(() =>
+            WolfAuthPermissionKey.ForCapability(library, capability, action));
+    }
+
+    /// <summary>
+    /// Lowercase capability segments may use digits and hyphens after their first letter.
+    /// </summary>
+    [Fact]
+    public void PermissionKey_AllowsDigitsAndHyphensWithinSegments()
+    {
+        var key = WolfAuthPermissionKey.ForCapability("knowl2", "contract-api", "view2");
+
+        Assert.Equal("knowl2.contract-api.view2", key.ToString());
+    }
+
+    /// <summary>
     /// Verifies that duplicate registrations throw stable registry exceptions.
     /// </summary>
     [Fact]

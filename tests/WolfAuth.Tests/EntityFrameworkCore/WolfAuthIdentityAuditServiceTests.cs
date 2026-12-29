@@ -116,6 +116,29 @@ public sealed class WolfAuthIdentityAuditServiceTests
     }
 
     /// <summary>
+    /// Identity audit retains an explicit actor and excludes unrelated authorization records.
+    /// </summary>
+    [Fact]
+    public async Task GetRecentAsync_FiltersNonIdentityActionsAndKeepsExplicitActor()
+    {
+        var store = new WolfAuthInMemoryPersistenceStore();
+        var service = new WolfAuthIdentityAuditService(store, store);
+        await store.AppendAsync(new WolfAuthAuditRecord
+        { Action = WolfAuthAuditAction.AuthorizationEvaluated, Message = "decision" });
+        await service.RecordAsync(new WolfAuthIdentityAuditEvent
+        {
+            Action = WolfAuthAuditAction.SignedOut,
+            SubjectId = "subject-1",
+            ActorSubjectId = "admin-1",
+            CorrelationId = Guid.NewGuid()
+        });
+
+        var record = Assert.Single(await service.GetRecentAsync(1));
+        Assert.Equal(WolfAuthAuditAction.SignedOut, record.Action);
+        Assert.Equal((WolfAuthSubjectId)"admin-1", record.ActorSubjectId);
+    }
+
+    /// <summary>
     /// Verifies subject provisioning and deactivation audits persist with their mutations.
     /// </summary>
     [Fact]

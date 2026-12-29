@@ -366,6 +366,29 @@ public sealed class WolfAuthAspNetCoreTests
     }
 
     /// <summary>
+    /// Durable policy decisions require and retain the host's configured policy version.
+    /// </summary>
+    [Fact]
+    public async Task PolicyAuthorizationHandler_RequiresVersionForDurableAudit()
+    {
+        var requirement = new WolfAuthPolicyRequirement("events.promote", WolfAuthScopeKey.Global);
+        var accessor = new TestCurrentSubjectAccessor(TestSubject("subject-1"));
+        var evaluator = new TestEvaluator(WolfAuthEvaluationResult.Allow(WolfAuthEvaluationReason.Allowed));
+        var audit = new NoOpDecisionAuditStore();
+        var missing = new WolfAuthPolicyAuthorizationHandler(accessor, evaluator,
+            new WolfAuthOptions(), audit);
+        var context = new AuthorizationHandlerContext([requirement], new ClaimsPrincipal(), null);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => missing.HandleAsync(context));
+
+        var configured = new WolfAuthPolicyAuthorizationHandler(accessor, evaluator,
+            new WolfAuthOptions { PolicyVersion = "policy-1" }, audit);
+        await configured.HandleAsync(context);
+        Assert.True(context.HasSucceeded);
+        Assert.Equal("policy-1", evaluator.LastContext?.PolicyVersion);
+    }
+
+    /// <summary>
     /// Verifies both authorization handlers pass the host's typed resource to WolfAuth.
     /// </summary>
     [Fact]
@@ -448,11 +471,14 @@ public sealed class WolfAuthAspNetCoreTests
                 store));
         var validAssignment = SubjectPermission("assignment-1", subject, "contracts.events.view");
         var invalidAssignment = SubjectPermission("assignment-2", subject, "unknown.permission");
+        var missingSubjectAssignment = SubjectPermission("assignment-3", TestSubject("missing"), "contracts.events.view");
 
         var accessStatus = await ExecuteAsync(await handler.GetEffectiveAccessAsync("subject-1"));
         var missingAccessStatus = await ExecuteAsync(await handler.GetEffectiveAccessAsync("missing"));
         var validValidationStatus = await ExecuteAsync(await handler.ValidateAssignmentAsync(validAssignment));
         var invalidValidationStatus = await ExecuteAsync(await handler.ValidateAssignmentAsync(invalidAssignment));
+        var missingSubjectValidationStatus = await ExecuteAsync(
+            await handler.ValidateAssignmentAsync(missingSubjectAssignment));
         var upsertStatus = await ExecuteAsync(await handler.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
         {
             Assignment = validAssignment
@@ -468,10 +494,41 @@ public sealed class WolfAuthAspNetCoreTests
         Assert.Equal(StatusCodes.Status404NotFound, missingAccessStatus);
         Assert.Equal(StatusCodes.Status200OK, validValidationStatus);
         Assert.Equal(StatusCodes.Status400BadRequest, invalidValidationStatus);
+        Assert.Equal(StatusCodes.Status400BadRequest, missingSubjectValidationStatus);
         Assert.Equal(StatusCodes.Status200OK, upsertStatus);
         Assert.Equal(StatusCodes.Status400BadRequest, invalidUpsertStatus);
         Assert.Equal(StatusCodes.Status204NoContent, removeStatus);
         Assert.Equal(StatusCodes.Status404NotFound, removeMissingStatus);
+    }
+
+    /// <summary>
+    /// A permissive replacement validator cannot admit a subject assignment without a subject ID.
+    /// </summary>
+    [Fact]
+    public async Task AdminAssignment_RejectsMissingSubjectDespitePermissiveValidator()
+    {
+        var store = new WolfAuthInMemoryPersistenceStore();
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission("contracts.events.view").Build();
+        var validator = new PermissiveAssignmentValidator();
+        var service = new WolfAuthAdministrationService(store, validator,
+            new WolfAuthEvaluator(registry, new WolfAuthEffectiveAccessResolver(store, registry)), store);
+        var handler = new WolfAuthAdminEndpointHandler(store, validator, service);
+        var assignment = new WolfAuthAssignment
+        {
+            AssignmentId = "missing-subject",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "contracts.events.view"
+        };
+
+        var validationStatus = await ExecuteAsync(await handler.ValidateAssignmentAsync(assignment));
+        var operation = await service.UpsertAssignmentAsync(new WolfAuthAssignmentRequest
+        { Assignment = assignment });
+
+        Assert.Equal(StatusCodes.Status400BadRequest, validationStatus);
+        Assert.False(operation.Succeeded);
+        Assert.Null(await store.FindAssignmentAsync(assignment.AssignmentId));
     }
 
     /// <summary>
@@ -663,6 +720,19 @@ public sealed class WolfAuthAspNetCoreTests
         {
             return ValueTask.FromResult(new WolfAuthEffectiveAccess { Subject = subject });
         }
+    }
+
+    private sealed class NoOpDecisionAuditStore : IWolfAuthDecisionAuditStore
+    {
+        public ValueTask AppendDecisionAsync(WolfAuthAuditRecord record,
+            CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+    }
+
+    private sealed class PermissiveAssignmentValidator : IWolfAuthAssignmentValidator
+    {
+        public ValueTask<WolfAuthAssignmentValidationResult> ValidateAsync(
+            WolfAuthAssignment assignment, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(WolfAuthAssignmentValidationResult.Success());
     }
 
     /// <summary>

@@ -68,11 +68,11 @@ public sealed class WolfAuthAdminEndpointHandler : IWolfAuthAdminEndpointHandler
     {
         var validation = await _assignmentValidator.ValidateAsync(assignment, cancellationToken);
         if (validation.IsValid && assignment.TargetKind == WolfAuthAssignmentTargetKind.Subject &&
-            assignment.SubjectId is { } subjectId &&
-            await _subjectStore.FindSubjectAsync(subjectId, cancellationToken) is null)
+            (assignment.SubjectId is not { } subjectId ||
+             await _subjectStore.FindSubjectAsync(subjectId, cancellationToken) is null))
         {
             validation = WolfAuthAssignmentValidationResult.Failure(
-                [$"Subject '{subjectId}' was not found."]);
+                [$"Subject '{assignment.SubjectId}' was not found."]);
         }
         return validation.IsValid ? Results.Ok(validation) : Results.BadRequest(validation);
     }

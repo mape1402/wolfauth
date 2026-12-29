@@ -55,6 +55,7 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         Assert.Equal("project:42", json.RootElement.GetProperty("resourceOwnerships")[0].GetProperty("resourceKey").GetString());
 
         using var pageRequest = new HttpRequestMessage(HttpMethod.Get, "/security/local-state/");
+        pageRequest.Headers.Accept.ParseAdd("application/json");
         pageRequest.Headers.Accept.ParseAdd("text/html");
         using var pageResponse = await client.SendAsync(pageRequest);
         var html = await pageResponse.Content.ReadAsStringAsync();
@@ -482,6 +483,13 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
         var removal = await client.DeleteAsync("/security/assignments/direct-1");
         var afterRemoval = await client.GetFromJsonAsync<WolfAuthAssignment[]>(
             "/security/subjects/subject-1/assignments", options);
+        await using (var scope = server.Services.CreateAsyncScope())
+        {
+            await scope.ServiceProvider.GetRequiredService<IWolfAuthAuditStore>().AppendAsync(
+                new WolfAuthAuditRecord
+                { Action = WolfAuthAuditAction.AuthorizationEvaluated, Message = "decision" });
+            await scope.ServiceProvider.GetRequiredService<IWolfAuthUnitOfWork>().CommitAsync();
+        }
         var audit = await client.GetFromJsonAsync<WolfAuthAuditRecord[]>(
             "/security/audit/assignments", options);
         var identityAudit = await client.GetFromJsonAsync<WolfAuthAuditRecord[]>(
@@ -501,6 +509,8 @@ public sealed class WolfAuthAspNetCoreIntegrationTests
             record.Action == WolfAuthAuditAction.AssignmentRemoved &&
             record.ActorSubjectId == (WolfAuthSubjectId)"subject-1" &&
             record.CorrelationId is not null);
+        Assert.DoesNotContain(audit!, record =>
+            record.Action == WolfAuthAuditAction.AuthorizationEvaluated);
         Assert.Equal(WolfAuthAuditAction.AssignmentRemoved,
             Assert.Single(Assert.IsType<WolfAuthAuditRecord[]>(identityAudit)).Action);
         Assert.Equal(HttpStatusCode.BadRequest, invalidTake.StatusCode);
