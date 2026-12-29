@@ -9,6 +9,47 @@ namespace WolfAuth.Tests.EntityFrameworkCore;
 public sealed class WolfAuthEntityFrameworkStoreTests
 {
     /// <summary>
+    /// Verifies the local-state reader exposes each persisted collection after commit.
+    /// </summary>
+    [Fact]
+    public async Task EntityFrameworkStore_ReadsPersistedLocalState()
+    {
+        await using var dbContext = CreateContext();
+        var store = new WolfAuthEntityFrameworkStore(dbContext);
+        await store.UpsertSubjectAsync(new WolfAuthStoredSubject
+        {
+            Subject = new WolfAuthSubject { SubjectId = "subject-1", Provider = "test", ExternalUserId = "user-1" }
+        });
+        await store.UpsertTeamAsync(new WolfAuthTeam { TeamKey = "ops", DisplayName = "Operations" });
+        await store.UpsertPermissionAsync(new WolfAuthPermission { Key = "contracts.view" });
+        await store.UpsertRoleAsync(new WolfAuthRole { Key = "reader" });
+        await store.UpsertAssignmentAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1",
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "contracts.view"
+        });
+        await store.CommitAsync();
+        await store.AddMembershipAsync(new WolfAuthTeamMembership { TeamKey = "ops", SubjectId = "subject-1" });
+        await store.CreateOwnershipAsync(new WolfAuthResourceOwnership
+        { ResourceKey = "project:42", TeamKey = "ops" }, "subject-1", "Initial assignment", "policy-1");
+        await store.CommitAsync();
+
+        var snapshot = await store.ReadLocalStateAsync();
+
+        Assert.Single(snapshot.Subjects);
+        Assert.Single(snapshot.Teams);
+        Assert.Single(snapshot.TeamMemberships);
+        Assert.Single(snapshot.Permissions);
+        Assert.Single(snapshot.Roles);
+        Assert.Single(snapshot.Assignments);
+        Assert.Equal("ops", Assert.Single(snapshot.ResourceOwnerships).TeamKey);
+        Assert.Contains(snapshot.RecentAudit, record => record.Action == WolfAuthAuditAction.ResourceOwnershipCreated);
+    }
+
+    /// <summary>
     /// Verifies initial ownership and transfer persist with actor and decision audit.
     /// </summary>
     [Fact]

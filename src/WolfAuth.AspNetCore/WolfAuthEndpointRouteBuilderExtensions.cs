@@ -1,5 +1,6 @@
 using Microsoft.AspNetCore.Builder;
 using Microsoft.AspNetCore.Http;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.AspNetCore.Routing;
 
 namespace WolfAuth.AspNetCore;
@@ -44,6 +45,38 @@ public static class WolfAuthEndpointRouteBuilderExtensions
                     handler.RemoveAssignmentAsync(assignmentId, cancellationToken))
             .WithName("WolfAuthRemoveAssignment");
 
+        return group;
+    }
+
+    /// <summary>
+    /// Maps a read-only local-state API and HTML page behind a host admin policy.
+    /// </summary>
+    /// <param name="endpoints">The endpoint route builder.</param>
+    /// <param name="adminPolicy">The host-defined authorization policy for viewing local state.</param>
+    /// <param name="prefix">The route prefix.</param>
+    /// <returns>The protected route group.</returns>
+    public static RouteGroupBuilder MapWolfAuthLocalStateApi(
+        this IEndpointRouteBuilder endpoints,
+        string adminPolicy,
+        string prefix = "/wolfauth/local-state")
+    {
+        ArgumentNullException.ThrowIfNull(endpoints);
+        ArgumentException.ThrowIfNullOrWhiteSpace(adminPolicy);
+
+        var group = endpoints.MapGroup(prefix).RequireAuthorization(adminPolicy);
+        group.MapGet("/", async (
+                HttpContext context,
+                [FromServices] IWolfAuthLocalStateReader reader,
+                WolfAuthLocalStatePageRenderer renderer,
+                CancellationToken cancellationToken) =>
+            {
+                var snapshot = await reader.ReadLocalStateAsync(cancellationToken);
+                return context.Request.Headers.Accept.Any(value =>
+                    value?.Contains("text/html", StringComparison.OrdinalIgnoreCase) == true)
+                    ? Results.Content(renderer.Render(snapshot), "text/html")
+                    : Results.Json(snapshot);
+            })
+            .WithName("WolfAuthGetLocalState");
         return group;
     }
 }
