@@ -43,6 +43,12 @@ public sealed class WolfAuthPermissionRegistryBuilder
     /// <exception cref="WolfAuthDuplicateRegistrationException">Thrown when a permission with the same key is already registered.</exception>
     public WolfAuthPermissionRegistryBuilder AddPermission(WolfAuthPermission permission)
     {
+        ArgumentNullException.ThrowIfNull(permission);
+        if (permission.Version < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(permission), "Permission version must be positive.");
+        }
+
         if (!_permissions.TryAdd(permission.Key, permission))
         {
             throw new WolfAuthDuplicateRegistrationException("permission", permission.Key.ToString());

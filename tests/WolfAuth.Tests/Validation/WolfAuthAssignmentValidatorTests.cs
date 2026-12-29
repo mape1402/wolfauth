@@ -6,6 +6,30 @@ namespace WolfAuth.Tests.Validation;
 public sealed class WolfAuthAssignmentValidatorTests
 {
     /// <summary>
+    /// Verifies that deprecated permissions cannot receive new assignments.
+    /// </summary>
+    [Fact]
+    public async Task ValidateAsync_RejectsDeprecatedPermissionForNewAssignment()
+    {
+        var registry = new WolfAuthPermissionRegistryBuilder()
+            .AddPermission(new WolfAuthPermission { Key = "knowl.contracts.view", Version = 2, IsDeprecated = true })
+            .Build();
+        var validator = new WolfAuthAssignmentValidator(registry);
+
+        var result = await validator.ValidateAsync(new WolfAuthAssignment
+        {
+            AssignmentId = "assignment-1",
+            TargetKind = WolfAuthAssignmentTargetKind.Subject,
+            SubjectId = "subject-1",
+            GrantKind = WolfAuthAssignmentGrantKind.Permission,
+            PermissionKey = "knowl.contracts.view"
+        });
+
+        Assert.False(result.IsValid);
+        Assert.Contains(result.Errors, error => error.Contains("deprecated", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Verifies that a valid direct permission assignment succeeds.
     /// </summary>
     [Fact]

@@ -73,9 +73,13 @@ public sealed class WolfAuthAssignmentValidator : IWolfAuthAssignmentValidator
                 return;
             }
 
-            if (!_registry.TryGetPermission(permissionKey, out _))
+            if (!_registry.TryGetPermission(permissionKey, out var permission))
             {
                 errors.Add($"Permission '{permissionKey}' is not registered.");
+            }
+            else if (permission?.IsDeprecated == true)
+            {
+                errors.Add($"Permission '{permissionKey}' is deprecated for new assignments.");
             }
 
             return;

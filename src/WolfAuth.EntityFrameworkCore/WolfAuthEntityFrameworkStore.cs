@@ -309,6 +309,10 @@ public sealed class WolfAuthEntityFrameworkStore :
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(permission);
+        if (permission.Version < 1)
+        {
+            throw new ArgumentOutOfRangeException(nameof(permission), "Permission version must be positive.");
+        }
 
         var key = permission.Key.ToString();
         var entity = await _dbContext.Permissions.FindAsync([key], cancellationToken);
@@ -717,6 +721,8 @@ public sealed class WolfAuthEntityFrameworkStore :
     {
         return JsonSerializer.Serialize(new PermissionDocument
         {
+            Version = permission.Version,
+            IsDeprecated = permission.IsDeprecated,
             DisplayName = permission.DisplayName,
             Description = permission.Description,
             Category = permission.Category,
@@ -734,9 +740,15 @@ public sealed class WolfAuthEntityFrameworkStore :
     {
         var document = JsonSerializer.Deserialize<PermissionDocument>(entity.DefinitionJson)
             ?? throw new InvalidOperationException("The persisted WolfAuth permission is empty.");
+        if (document.Version < 0)
+        {
+            throw new InvalidOperationException("The persisted WolfAuth permission version is invalid.");
+        }
         return new WolfAuthPermission
         {
             Key = new WolfAuthPermissionKey(entity.PermissionKey),
+            Version = document.Version == 0 ? 1 : document.Version,
+            IsDeprecated = document.IsDeprecated,
             DisplayName = document.DisplayName,
             Description = document.Description,
             Category = document.Category,
@@ -800,6 +812,8 @@ public sealed class WolfAuthEntityFrameworkStore :
 
     private sealed class PermissionDocument
     {
+        public int Version { get; set; }
+        public bool IsDeprecated { get; set; }
         public string? DisplayName { get; set; }
         public string? Description { get; set; }
         public string? Category { get; set; }
