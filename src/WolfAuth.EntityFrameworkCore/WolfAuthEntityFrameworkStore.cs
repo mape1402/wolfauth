@@ -6,7 +6,8 @@ namespace WolfAuth.EntityFrameworkCore;
 /// <summary>
 /// Implements WolfAuth persistence contracts with Entity Framework Core.
 /// </summary>
-public sealed class WolfAuthEntityFrameworkStore :
+public sealed partial class WolfAuthEntityFrameworkStore :
+    IWolfAuthGovernanceStore,
     IWolfAuthAuthorizationStore,
     IWolfAuthSubjectStore,
     IWolfAuthAssignmentStore,

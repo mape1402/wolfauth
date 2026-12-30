@@ -58,5 +58,11 @@ public enum WolfAuthAuditAction
     /// <summary>
     /// A subject session ended.
     /// </summary>
-    SessionEnded = 10
+    SessionEnded = 10,
+
+    /// <summary>A governance change was authorized, denied or applied.</summary>
+    GovernanceChanged = 11,
+
+    /// <summary>A proposed policy was simulated without activation.</summary>
+    PolicySimulated = 12
 }
