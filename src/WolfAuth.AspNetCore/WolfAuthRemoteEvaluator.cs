@@ -197,6 +197,21 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     }
 
     /// <inheritdoc />
+    public async ValueTask<IReadOnlyList<WolfAuthAssignment>> GetSubjectAssignmentsAsync(
+        WolfAuthSubjectId subjectId, CancellationToken cancellationToken = default)
+    {
+        if (!HasValidScope() || string.IsNullOrWhiteSpace(subjectId.Value))
+            throw new InvalidOperationException("Remote assignment queries require scope and subject.");
+        var request = new WolfAuthRemoteAssignmentsRequest { Scope = _options.Scope, SubjectId = subjectId };
+        using var response = await SendAdministrationAsync("v1/admin/assignments/query", request, cancellationToken);
+        var result = await response.Content.ReadFromJsonAsync<WolfAuthRemoteAssignmentsResponse>(
+            JsonOptions, cancellationToken);
+        if (result is null || !result.Matches(_options.Scope, subjectId))
+            throw new InvalidOperationException("The remote subject-assignment response is invalid.");
+        return result.Assignments;
+    }
+
+    /// <inheritdoc />
     public async ValueTask<WolfAuthAssignmentOperationResult> UpsertAssignmentAsync(
         WolfAuthAssignmentRequest request,
         CancellationToken cancellationToken = default)

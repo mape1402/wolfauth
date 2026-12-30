@@ -538,6 +538,87 @@ public sealed class WolfAuthRemotePolicyApiTests
         Assert.Equal("application/json", response.Content.Headers.ContentType?.MediaType);
     }
 
+    /// <summary>The shared administration abstraction reads direct grants through the protected HTTP contract.</summary>
+    [Fact]
+    public async Task AssignmentQuery_ClientReadsDirectSubjectGrants()
+    {
+        var store = new StubStore();
+        using var server = CreateServer(store);
+        using var client = server.CreateClient();
+        client.BaseAddress = new Uri("http://localhost/wolfauth/");
+        IWolfAuthAdministrationService evaluator = new WolfAuthRemoteEvaluator(client,
+            new WolfAuthRemoteClientOptions { Scope = Scope }, new StubTokenProvider("test-admin-token"));
+
+        var assignments = await evaluator.GetSubjectAssignmentsAsync("subject-1");
+
+        Assert.Equal("direct", Assert.Single(assignments).AssignmentId);
+        Assert.Equal((WolfAuthSubjectId)"subject-1", assignments[0].SubjectId);
+        Assert.Equal(1, store.AssignmentQueryCalls);
+    }
+
+    /// <summary>Only an authorized administrator can inspect direct subject assignments.</summary>
+    [Theory]
+    [InlineData(false, HttpStatusCode.Unauthorized)]
+    [InlineData(true, HttpStatusCode.Forbidden)]
+    public async Task AssignmentQuery_DeniesUnauthenticatedAndNonAdminCallers(bool authenticated, HttpStatusCode expected)
+    {
+        var store = new StubStore();
+        using var server = CreateServer(store);
+        using var client = authenticated ? ServiceClient(server) : server.CreateClient();
+        var response = await client.PostAsync("/wolfauth/v1/admin/assignments/query", Json(AssignmentQuery()));
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(0, store.AssignmentQueryCalls);
+    }
+
+    /// <summary>Scope and subject errors stop before host persistence is queried.</summary>
+    [Theory]
+    [InlineData("scope", HttpStatusCode.Forbidden)]
+    [InlineData("subject", HttpStatusCode.BadRequest)]
+    public async Task AssignmentQuery_RejectsInvalidRequest(string invalid, HttpStatusCode expected)
+    {
+        var store = new StubStore();
+        using var server = CreateServer(store);
+        using var client = ServiceClient(server, admin: true);
+        var body = invalid == "scope" ? AssignmentQuery().Replace("tenant-a", "tenant-b", StringComparison.Ordinal)
+            : AssignmentQuery().Replace("subject-1", "", StringComparison.Ordinal);
+        var response = await client.PostAsync("/wolfauth/v1/admin/assignments/query", Json(body));
+        Assert.Equal(expected, response.StatusCode);
+        Assert.Equal(0, store.AssignmentQueryCalls);
+    }
+
+    /// <summary>A host cannot return another scope, subject or non-direct grant through this API.</summary>
+    [Theory]
+    [InlineData("scope")]
+    [InlineData("subject")]
+    [InlineData("assignments")]
+    [InlineData("entry")]
+    [InlineData("target")]
+    [InlineData("grant-subject")]
+    [InlineData("null")]
+    public async Task AssignmentQuery_RejectsInvalidStoreResponse(string invalid)
+    {
+        var store = new StubStore { AssignmentQueryMutation = (_, response) => invalid switch
+        {
+            "scope" => response with { Scope = Scope with { TenantKey = "other" } },
+            "subject" => response with { SubjectId = "other" },
+            "assignments" => response with { Assignments = null! },
+            "entry" => response with { Assignments = [null!] },
+            "target" => response with { Assignments = [response.Assignments[0] with
+                { TargetKind = WolfAuthAssignmentTargetKind.ExternalGroup }] },
+            "grant-subject" => response with { Assignments = [response.Assignments[0] with { SubjectId = "other" }] },
+            _ => null!
+        } };
+        using var server = CreateServer(store);
+        using var client = ServiceClient(server, admin: true);
+        var response = await client.PostAsync("/wolfauth/v1/admin/assignments/query", Json(AssignmentQuery()));
+        Assert.Equal(HttpStatusCode.BadGateway, response.StatusCode);
+        Assert.Equal(1, store.AssignmentQueryCalls);
+    }
+
+    private static string AssignmentQuery() => """
+        {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"subjectId":"subject-1"}
+        """;
+
     private static string AssignmentRequest() => """
         {"scope":{"tenantKey":"tenant-a","environmentKey":"qa"},"actorSubjectId":"admin-1","assignment":{"assignmentId":"grant-1","targetKind":0,"subjectId":"subject-1","grantKind":1,"permissionKey":"projects.edit","scopeKey":"global"}}
         """;
@@ -609,6 +690,9 @@ public sealed class WolfAuthRemotePolicyApiTests
     {
         public int DecisionCalls { get; private set; }
         public int AccessCalls { get; private set; }
+        public int AssignmentQueryCalls { get; private set; }
+        public Func<WolfAuthRemoteAssignmentsRequest, WolfAuthRemoteAssignmentsResponse,
+            WolfAuthRemoteAssignmentsResponse>? AssignmentQueryMutation { get; init; }
         public int AssignmentCalls { get; private set; }
         public bool ReturnCrossTenantDecision { get; init; }
         public Func<WolfAuthRemoteDecisionRequest, WolfAuthRemoteDecisionResponse,
@@ -649,6 +733,21 @@ public sealed class WolfAuthRemotePolicyApiTests
             { Scope = Scope, Access = new WolfAuthEffectiveAccess { Subject = request.Subject } };
             return ValueTask.FromResult(AccessMutation?.Invoke(request, response) ??
                 (AccessMutation is null ? response : null!));
+        }
+
+        public ValueTask<WolfAuthRemoteAssignmentsResponse> GetSubjectAssignmentsAsync(
+            WolfAuthRemoteAssignmentsRequest request, CancellationToken cancellationToken = default)
+        {
+            AssignmentQueryCalls++;
+            var response = new WolfAuthRemoteAssignmentsResponse
+            {
+                Scope = Scope, SubjectId = request.SubjectId,
+                Assignments = [new WolfAuthAssignment { AssignmentId = "direct", SubjectId = request.SubjectId,
+                    TargetKind = WolfAuthAssignmentTargetKind.Subject, GrantKind = WolfAuthAssignmentGrantKind.Permission,
+                    PermissionKey = "projects.edit" }]
+            };
+            return ValueTask.FromResult(AssignmentQueryMutation?.Invoke(request, response) ??
+                (AssignmentQueryMutation is null ? response : null!));
         }
 
         public ValueTask<WolfAuthRemoteAssignmentResponse> UpsertAssignmentAsync(

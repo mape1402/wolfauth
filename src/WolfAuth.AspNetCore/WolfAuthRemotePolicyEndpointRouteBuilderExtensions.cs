@@ -98,6 +98,18 @@ public static class WolfAuthRemotePolicyEndpointRouteBuilderExtensions
         }).WithName("WolfAuthRemoteGetEffectiveAccess");
 
         var admin = group.MapGroup("/v1/admin").RequireAuthorization(administrationPolicy);
+        admin.MapPost("/assignments/query", async Task<IResult> (
+            WolfAuthRemoteAssignmentsRequest request,
+            IWolfAuthRemotePolicyStore store,
+            CancellationToken cancellationToken) =>
+        {
+            if (!MatchesScope(request.Scope, scope)) return Results.StatusCode(StatusCodes.Status403Forbidden);
+            if (string.IsNullOrWhiteSpace(request.SubjectId.Value)) return Results.BadRequest();
+            var response = await store.GetSubjectAssignmentsAsync(request, cancellationToken);
+            return response is not null && response.Matches(scope, request.SubjectId)
+                ? Results.Json(response) : Results.StatusCode(StatusCodes.Status502BadGateway);
+        }).WithName("WolfAuthRemoteGetSubjectAssignments");
+
         admin.MapPost("/assignments", async Task<IResult> (
             WolfAuthRemoteAssignmentRequest request,
             IWolfAuthRemotePolicyStore store,
