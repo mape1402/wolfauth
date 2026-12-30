@@ -269,6 +269,22 @@ public sealed class WolfAuthRemoteDecisionCacheTests
         Assert.False(cache.TryGet(Scope, Context(), out _));
     }
 
+    /// <summary>Assignment invalidation affects only its own tenant's cached decisions.</summary>
+    [Fact]
+    public void Clear_PreservesOtherTenantDecisions()
+    {
+        var other = Scope with { TenantKey = "tenant-b" };
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        cache.Set(Scope, Context(), Allowed("policy-1"));
+        cache.Set(other, Context(), Allowed("policy-1"));
+
+        cache.Clear(Scope);
+
+        Assert.False(cache.TryGet(Scope, Context(), out _));
+        Assert.True(cache.TryGet(other, Context(), out var decision));
+        Assert.True(decision.IsAllowed);
+    }
+
     private static WolfAuthSubject Subject(string id = "subject-1") => new()
     { SubjectId = id, Provider = "test", ExternalUserId = id };
 

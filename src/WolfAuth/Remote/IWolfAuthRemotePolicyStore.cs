@@ -5,6 +5,14 @@ namespace WolfAuth;
 /// </summary>
 public interface IWolfAuthRemotePolicyStore
 {
+    /// <summary>Lists direct subject assignments from the host-owned scoped persistence.</summary>
+    /// <param name="request">The scoped subject request.</param>
+    /// <param name="cancellationToken">A token used to cancel the operation.</param>
+    /// <returns>The direct assignments for that exact scope and subject.</returns>
+    ValueTask<WolfAuthRemoteAssignmentsResponse> GetSubjectAssignmentsAsync(
+        WolfAuthRemoteAssignmentsRequest request,
+        CancellationToken cancellationToken = default);
+
     /// <summary>
     /// Evaluates one scoped decision against host-owned policy persistence.
     /// </summary>

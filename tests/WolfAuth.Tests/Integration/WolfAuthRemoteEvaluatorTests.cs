@@ -110,6 +110,7 @@ public sealed class WolfAuthRemoteEvaluatorTests
     [InlineData("scope-key")]
     [InlineData("permission-key")]
     [InlineData("policy-key")]
+    [InlineData("null-scope")]
     public async Task CanAsync_DeniesInvalidDecisionContract(string variant)
     {
         var body = variant switch
@@ -126,6 +127,9 @@ public sealed class WolfAuthRemoteEvaluatorTests
                 "\"scopeKey\":\"project:other\"", StringComparison.Ordinal),
             "permission-key" => AllowedDecision.Replace("\"permissionKey\":\"projects.edit\"",
                 "\"permissionKey\":\"other.permission\"", StringComparison.Ordinal),
+            "null-scope" => AllowedDecision.Replace(
+                "\"scope\":{\"tenantKey\":\"tenant-a\",\"environmentKey\":\"qa\"}",
+                "\"scope\":null", StringComparison.Ordinal),
             _ => AllowedDecision.Replace("\"permissionKey\":\"projects.edit\"",
                 "\"permissionKey\":\"projects.edit\",\"policyKey\":\"other.policy\"",
                 StringComparison.Ordinal)

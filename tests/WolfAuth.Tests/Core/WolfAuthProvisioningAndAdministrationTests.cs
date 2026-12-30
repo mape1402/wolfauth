@@ -671,4 +671,27 @@ public sealed class WolfAuthProvisioningAndAdministrationTests
             return ValueTask.FromException(new InvalidOperationException("Audit write failed."));
         }
     }
+
+    /// <summary>Malformed legacy grants can still be revoked and audited without inventing a grant key.</summary>
+    [Theory]
+    [InlineData(WolfAuthAssignmentGrantKind.Role)]
+    [InlineData(WolfAuthAssignmentGrantKind.Permission)]
+    public async Task RemoveAssignmentAsync_AuditsMissingLegacyGrantKey(WolfAuthAssignmentGrantKind kind)
+    {
+        var subject = TestSubject("subject-1");
+        var assignment = new WolfAuthAssignment { AssignmentId = "legacy", SubjectId = subject.SubjectId,
+            TargetKind = WolfAuthAssignmentTargetKind.Subject, GrantKind = kind };
+        var store = new WolfAuthInMemoryPersistenceStore([new WolfAuthStoredSubject { Subject = subject }], [assignment]);
+        var registry = TestRegistry();
+        var service = new WolfAuthAdministrationService(store, new WolfAuthAssignmentValidator(registry),
+            TestEvaluator(store, registry), store, store, store);
+
+        Assert.True(await service.RemoveAssignmentAsync("legacy", "actor-1"));
+
+        Assert.Null(await store.FindAssignmentAsync("legacy"));
+        var audit = Assert.Single(await store.GetRecentAsync());
+        Assert.Equal(WolfAuthAuditAction.AssignmentRemoved, audit.Action);
+        Assert.Equal((WolfAuthSubjectId)"actor-1", audit.ActorSubjectId);
+        Assert.Equal(string.Empty, audit.Metadata["grantKey"]);
+    }
 }

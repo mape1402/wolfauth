@@ -57,6 +57,21 @@ app.MapWolfAuthLocalStateApi("HostAdminPolicy");
 
 `GET /wolfauth/local-state/` returns JSON by default and an encoded HTML view when the client requests `Accept: text/html`. It shows persisted subjects, teams, memberships, role and permission definitions, assignments, resource owners and recent audit; the policy is required for both representations. This route requires the EF local-state reader and fails closed if the host omits it. Hosts own additive migrations for teams, memberships, roles, permissions and resource ownership before enabling these operations.
 
+## Remote administration compatibility
+
+Remote Mode implements the same `IWolfAuthAdministrationService` abstraction as
+Local Mode. `GetSubjectAssignmentsAsync` uses the administration-protected
+`POST /v1/admin/assignments/query` route with an explicit tenant/environment and
+subject. The host's `IWolfAuthRemotePolicyStore` supplies the direct assignments.
+Both server and client reject another scope or subject, group/default grants,
+missing results and assignments without the requested subject. Unavailable or
+invalid remote responses do not fall back to a local assignment store.
+
+Remote decisions reject a present nested result policy version that differs from
+the response envelope before caching. The previously integrated
+`DeniedResourceMismatch` reason remains code 108; new, unpublished remote failure
+reasons use 109 and 110. The host still owns persistence and service identity.
+
 ## Remaining Future Work
 
 The implementation deliberately keeps some areas at foundation level:
