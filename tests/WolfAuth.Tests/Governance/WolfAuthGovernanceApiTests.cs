@@ -112,7 +112,28 @@ public sealed class WolfAuthGovernanceApiTests
     private WolfAuthGovernanceChange Team(string key) => new() { Operation = WolfAuthGovernanceOperation.UpsertTeam,
         Team = new() { TeamKey = key, DisplayName = key } };
 
-    private TestServer Server(WolfAuthGovernanceFixture host) => new(new WebHostBuilder()
+    /// <summary>Structured policy failures remain closed across the actual authenticated HTTP authority and remote client.</summary>
+    [Theory]
+    [InlineData("remote-unavailable")]
+    [InlineData("remote-invalid")]
+    [InlineData("degraded-cache")]
+    [InlineData("inconsistent-allow")]
+    public async Task ReturnedPolicyFailuresStayClosedOverHttp(string behavior)
+    {
+        await using var host = new WolfAuthGovernanceFixture();
+        await host.SeedAsync();
+        var candidate = new WolfAuthGovernanceReturnedPolicyFixture(host, behavior, "v2");
+        using var server = Server(host, candidate.Service);
+        using var client = server.CreateClient();
+        IWolfAuthGovernanceService remote = new WolfAuthRemoteGovernanceService(client, new() { Scope = _scope }, host.Policy, new Tokens());
+        var result = await remote.SimulateAsync("admin", await candidate.RequestAsync());
+        Assert.False(result.Succeeded);
+        Assert.Null(result.Value);
+        Assert.Equal("policy-error", result.Reason);
+        Assert.False(Assert.Single((await host.Store.ReadLocalStateAsync()).RecentAudit).Succeeded);
+    }
+
+    private TestServer Server(WolfAuthGovernanceFixture host, IWolfAuthGovernanceService? governance = null) => new(new WebHostBuilder()
         .ConfigureServices(services =>
         {
             services.AddRouting();
@@ -120,7 +141,7 @@ public sealed class WolfAuthGovernanceApiTests
             services.AddAuthorization(options => options.AddPolicy("service", policy => policy.RequireAuthenticatedUser()));
             services.AddWolfAuth();
             services.AddSingleton(host.Policy);
-            services.AddSingleton<IWolfAuthGovernanceService>(host.Service);
+            services.AddSingleton<IWolfAuthGovernanceService>(governance ?? host.Service);
             services.AddSingleton<IWolfAuthCurrentSubjectAccessor>(new Actor(host.Subject("admin")));
         })
         .Configure(app =>

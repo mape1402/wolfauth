@@ -93,7 +93,8 @@ internal sealed class WolfAuthGovernanceSimulator
         options.DefaultAuthenticatedRoleKeys.AddRange(_options.DefaultAuthenticatedRoleKeys);
         options.BootstrapAdministrators.AddRange(_options.BootstrapAdministrators);
         var store = new WolfAuthGovernanceSimulationStore(state);
-        return new(registry, new WolfAuthEffectiveAccessResolver(store, registry, options), options, _policies, store, store);
+        return new(registry, new WolfAuthEffectiveAccessResolver(store, registry, options), options,
+            _policies.Select(policy => new WolfAuthGovernanceSimulationPolicy(policy)), store, store);
     }
 
     private WolfAuthGovernanceResult<WolfAuthGovernanceSimulation> Failure(string version, string reason) =>
