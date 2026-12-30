@@ -1,3 +1,5 @@
+using System.Text.Json;
+
 namespace WolfAuth;
 
 /// <summary>
@@ -84,6 +86,8 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
             WolfAuthAuditAction.AssignmentUpserted,
             request.Assignment,
             request.ActorSubjectId,
+            previous,
+            request.Assignment,
             cancellationToken);
         await CommitAsync(cancellationToken);
         if (previous is not null)
@@ -117,6 +121,8 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
                 WolfAuthAuditAction.AssignmentRemoved,
                 assignment,
                 actorSubjectId,
+                assignment,
+                null,
                 cancellationToken);
         }
 
@@ -169,12 +175,16 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
     /// <param name="action">The audit action.</param>
     /// <param name="assignment">The changed assignment.</param>
     /// <param name="actorSubjectId">The actor making the change.</param>
+    /// <param name="beforeGrant">The persisted grant before the mutation, or null when creating.</param>
+    /// <param name="afterGrant">The resulting grant, or null when removing.</param>
     /// <param name="cancellationToken">A token used to cancel the operation.</param>
     /// <returns>A task that completes when the audit record has been appended.</returns>
     private ValueTask AuditAssignmentAsync(
         WolfAuthAuditAction action,
         WolfAuthAssignment assignment,
         WolfAuthSubjectId? actorSubjectId,
+        WolfAuthAssignment? beforeGrant,
+        WolfAuthAssignment? afterGrant,
         CancellationToken cancellationToken)
     {
         if (_auditStore is null)
@@ -196,8 +206,32 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
                 ["grantKind"] = assignment.GrantKind.ToString(),
                 ["grantKey"] = assignment.GrantKind == WolfAuthAssignmentGrantKind.Role
                     ? assignment.RoleKey?.ToString() ?? string.Empty
-                    : assignment.PermissionKey?.ToString() ?? string.Empty
+                    : assignment.PermissionKey?.ToString() ?? string.Empty,
+                ["beforeGrant"] = SerializeGrant(beforeGrant),
+                ["afterGrant"] = SerializeGrant(afterGrant)
             }
         }, cancellationToken);
+    }
+
+    /// <summary>Serializes grant state without arbitrary source labels or event metadata.</summary>
+    private string SerializeGrant(WolfAuthAssignment? assignment)
+    {
+        if (assignment is null)
+        {
+            return "null";
+        }
+
+        return JsonSerializer.Serialize(new
+        {
+            assignmentId = assignment.AssignmentId,
+            targetKind = assignment.TargetKind.ToString(),
+            subjectId = assignment.SubjectId?.ToString(),
+            externalGroupKey = assignment.ExternalGroupKey?.ToString(),
+            grantKind = assignment.GrantKind.ToString(),
+            permissionKey = assignment.PermissionKey?.ToString(),
+            roleKey = assignment.RoleKey?.ToString(),
+            scopeKey = assignment.ScopeKey.ToString(),
+            resourceKey = assignment.ResourceKey
+        });
     }
 }
