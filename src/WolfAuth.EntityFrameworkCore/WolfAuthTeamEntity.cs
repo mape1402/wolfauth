@@ -5,6 +5,9 @@ namespace WolfAuth.EntityFrameworkCore;
 /// </summary>
 public sealed class WolfAuthTeamEntity
 {
+    /// <summary>Gets or sets the optimistic revision protecting governance member and owner invariants.</summary>
+    public long GovernanceRevision { get; set; }
+
     /// <summary>
     /// Gets or sets the stable team key.
     /// </summary>

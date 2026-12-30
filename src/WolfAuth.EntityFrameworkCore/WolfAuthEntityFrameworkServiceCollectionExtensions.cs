@@ -30,6 +30,8 @@ public static class WolfAuthEntityFrameworkServiceCollectionExtensions
         services.RemoveAll<IWolfAuthAssignmentStore>();
         services.RemoveAll<IWolfAuthTeamStore>();
         services.RemoveAll<IWolfAuthCatalogStore>();
+        services.RemoveAll<IWolfAuthServiceCatalogStore>();
+        services.RemoveAll<IWolfAuthGovernanceStore>();
         services.RemoveAll<IWolfAuthResourceOwnershipStore>();
         services.RemoveAll<IWolfAuthLocalStateReader>();
         services.RemoveAll<IWolfAuthAuditStore>();
@@ -40,6 +42,8 @@ public static class WolfAuthEntityFrameworkServiceCollectionExtensions
         services.AddScoped<IWolfAuthAssignmentStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthTeamStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthCatalogStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
+        services.AddScoped<IWolfAuthServiceCatalogStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
+        services.AddScoped<IWolfAuthGovernanceStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthResourceOwnershipStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthLocalStateReader>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthAuditStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());

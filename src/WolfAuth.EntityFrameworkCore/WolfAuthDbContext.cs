@@ -60,10 +60,34 @@ public sealed class WolfAuthDbContext : DbContext
     /// </summary>
     public DbSet<WolfAuthAuditRecordEntity> AuditRecords => Set<WolfAuthAuditRecordEntity>();
 
+    /// <summary>Gets persisted governance context definitions.</summary>
+    public DbSet<WolfAuthBoundedContextEntity> GovernanceContexts => Set<WolfAuthBoundedContextEntity>();
+
+    /// <summary>Gets persisted governance service definitions.</summary>
+    public DbSet<WolfAuthServiceDefinitionEntity> GovernanceServices => Set<WolfAuthServiceDefinitionEntity>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
+
+        modelBuilder.Entity<WolfAuthBoundedContextEntity>(entity =>
+        {
+            entity.HasKey(item => item.ContextKey);
+            entity.Property(item => item.GovernanceRevision).IsConcurrencyToken();
+            entity.Property(item => item.ContextKey).HasMaxLength(200);
+            entity.Property(item => item.DisplayName).HasMaxLength(300);
+        });
+        modelBuilder.Entity<WolfAuthServiceDefinitionEntity>(entity =>
+        {
+            entity.HasKey(item => item.ServiceKey);
+            entity.Property(item => item.ServiceKey).HasMaxLength(200);
+            entity.Property(item => item.BoundedContextKey).HasMaxLength(200);
+            entity.Property(item => item.DisplayName).HasMaxLength(300);
+            entity.HasIndex(item => item.BoundedContextKey);
+            entity.HasOne<WolfAuthBoundedContextEntity>().WithMany()
+                .HasForeignKey(item => item.BoundedContextKey).OnDelete(DeleteBehavior.Restrict);
+        });
 
         modelBuilder.Entity<WolfAuthSubjectEntity>(entity =>
         {
@@ -93,6 +117,7 @@ public sealed class WolfAuthDbContext : DbContext
 
         modelBuilder.Entity<WolfAuthTeamEntity>(entity =>
         {
+            entity.Property(team => team.GovernanceRevision).IsConcurrencyToken();
             entity.HasKey(team => team.TeamKey);
             entity.Property(team => team.TeamKey).HasMaxLength(200);
             entity.Property(team => team.DisplayName).HasMaxLength(300);
