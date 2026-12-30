@@ -188,6 +188,50 @@ public sealed class WolfAuthRemoteEvaluatorTests
     }
 
     /// <summary>
+    /// A response with contradictory policy versions cannot seed an allow for degraded mode.
+    /// </summary>
+    [Fact]
+    public async Task CanAsync_RejectsConflictingNestedVersionWithoutCachingAllow()
+    {
+        var calls = 0;
+        var inconsistent = AllowedDecision.Replace(
+            "\"result\":{", "\"result\":{\"policyVersion\":\"policy-other\",", StringComparison.Ordinal);
+        var handler = new StubHandler(_ => Task.FromResult(++calls == 1
+            ? JsonResponse(inconsistent)
+            : new HttpResponseMessage(HttpStatusCode.ServiceUnavailable)));
+        var cache = new WolfAuthRemoteDecisionCache(TimeSpan.FromMinutes(1));
+        var evaluator = CreateEvaluator(handler, cache: cache, options: new WolfAuthRemoteClientOptions
+        {
+            Scope = Scope, DecisionCacheTimeToLive = TimeSpan.FromMinutes(1),
+            PermissionDegradedPolicy = WolfAuthRemoteDegradedPolicy.UseCachedDecision
+        });
+
+        var invalid = await evaluator.CanAsync(Context());
+        var outage = await evaluator.CanAsync(Context());
+
+        Assert.False(invalid.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteInvalidResponse, invalid.Reason);
+        Assert.False(outage.IsAllowed);
+        Assert.Equal(WolfAuthEvaluationReason.DeniedRemoteUnavailable, outage.Reason);
+        Assert.Null(cache.GetStatus(Scope).PolicyVersion);
+        Assert.Equal(2, handler.CallCount);
+    }
+
+    /// <summary>A matching nested policy version is accepted by the remote client.</summary>
+    [Fact]
+    public async Task CanAsync_AcceptsMatchingNestedVersion()
+    {
+        var consistent = AllowedDecision.Replace(
+            "\"result\":{", "\"result\":{\"policyVersion\":\"policy-7\",", StringComparison.Ordinal);
+        var evaluator = CreateEvaluator(new StubHandler(_ => Task.FromResult(JsonResponse(consistent))));
+
+        var result = await evaluator.CanAsync(Context());
+
+        Assert.True(result.IsAllowed);
+        Assert.Equal("policy-7", result.PolicyVersion);
+    }
+
+    /// <summary>
     /// Verifies remote transport failure cannot grant access.
     /// </summary>
     [Fact]
