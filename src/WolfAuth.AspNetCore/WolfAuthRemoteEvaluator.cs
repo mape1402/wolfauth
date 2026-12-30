@@ -299,7 +299,8 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
             result.IsAllowed == ((int)result.Reason < 100) &&
             result.ScopeKey == context.ScopeKey &&
             result.PermissionKey == context.PermissionKey &&
-            result.PolicyKey == context.PolicyKey;
+            result.PolicyKey == context.PolicyKey &&
+            (result.PolicyVersion is null || result.PolicyVersion == response.PolicyVersion);
     }
 
     private static WolfAuthEvaluationResult Deny(
