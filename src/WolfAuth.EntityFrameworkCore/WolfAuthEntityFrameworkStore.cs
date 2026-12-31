@@ -7,6 +7,7 @@ namespace WolfAuth.EntityFrameworkCore;
 /// Implements WolfAuth persistence contracts with Entity Framework Core.
 /// </summary>
 public sealed partial class WolfAuthEntityFrameworkStore :
+    IWolfAuthPolicyMigrationStore,
     IWolfAuthGovernanceStore,
     IWolfAuthAuthorizationStore,
     IWolfAuthSubjectStore,
@@ -19,14 +20,21 @@ public sealed partial class WolfAuthEntityFrameworkStore :
     IWolfAuthUnitOfWork
 {
     private readonly WolfAuthDbContext _dbContext;
+    private readonly WolfAuthAuditContext _auditContext;
+    private bool _policyReplacementStaged;
+
+    /// <summary>Preserves the original store constructor for compiled consumers.</summary>
+    public WolfAuthEntityFrameworkStore(WolfAuthDbContext dbContext) : this(dbContext, null) { }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthEntityFrameworkStore"/> class.
     /// </summary>
     /// <param name="dbContext">The WolfAuth database context.</param>
-    public WolfAuthEntityFrameworkStore(WolfAuthDbContext dbContext)
+    /// <param name="auditContext">The correlation shared with the host operation.</param>
+    public WolfAuthEntityFrameworkStore(WolfAuthDbContext dbContext, WolfAuthAuditContext? auditContext = null)
     {
         _dbContext = dbContext;
+        _auditContext = auditContext ?? new();
     }
 
     /// <inheritdoc />
@@ -511,6 +519,7 @@ public sealed partial class WolfAuthEntityFrameworkStore :
             Metadata = new Dictionary<string, string>
             {
                 ["resourceKey"] = resourceKey,
+                ["correlationId"] = _auditContext.CorrelationId.ToString("n"),
                 ["previousTeamKey"] = previousTeamKey ?? string.Empty,
                 ["newTeamKey"] = newTeamKey,
                 ["reason"] = reason,
@@ -547,7 +556,21 @@ public sealed partial class WolfAuthEntityFrameworkStore :
     /// <inheritdoc />
     public async ValueTask<int> CommitAsync(CancellationToken cancellationToken = default)
     {
-        return await _dbContext.SaveChangesAsync(cancellationToken);
+        var policyChanged = _policyReplacementStaged || _dbContext.ChangeTracker.Entries().Any(entry =>
+            (entry.State is EntityState.Added or EntityState.Modified or EntityState.Deleted) &&
+            (entry.Entity is WolfAuthSubjectEntity or WolfAuthAssignmentEntity or WolfAuthTeamEntity or
+                WolfAuthTeamMembershipEntity or WolfAuthPermissionEntity or WolfAuthRoleEntity or
+                WolfAuthResourceOwnershipEntity or WolfAuthBoundedContextEntity or WolfAuthServiceDefinitionEntity));
+        if (policyChanged)
+        {
+            var revision = await GetTrackedPolicyRevisionAsync(cancellationToken);
+            if (revision.Revision != await GetPolicyRevisionAsync(cancellationToken))
+                throw new DbUpdateConcurrencyException("The policy state changed.");
+            revision.Revision = checked(revision.Revision + 1);
+        }
+        var count = await _dbContext.SaveChangesAsync(cancellationToken);
+        _policyReplacementStaged = false;
+        return count - (policyChanged ? 1 : 0);
     }
 
     /// <summary>

@@ -11,13 +11,20 @@ public sealed class WolfAuthRemoteGovernanceService : IWolfAuthGovernanceService
     private readonly WolfAuthRemoteClientOptions _remote;
     private readonly WolfAuthOptions _options;
     private readonly IWolfAuthRemoteServiceTokenProvider _tokens;
+    private readonly WolfAuthAuditContext _auditContext;
     private readonly JsonSerializerOptions _json = new(JsonSerializerDefaults.Web);
 
-    /// <summary>Initializes explicit host-owned HTTP, scope, version and service credential dependencies.</summary>
+    /// <summary>Preserves the original remote governance constructor for compiled consumers.</summary>
     public WolfAuthRemoteGovernanceService(HttpClient client, WolfAuthRemoteClientOptions remote,
-        WolfAuthOptions options, IWolfAuthRemoteServiceTokenProvider tokens)
+        WolfAuthOptions options, IWolfAuthRemoteServiceTokenProvider tokens) : this(client, remote, options, tokens, null) { }
+
+    /// <summary>Initializes explicit host-owned HTTP, scope, version and service credential dependencies.</summary>
+    [global::Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
+    public WolfAuthRemoteGovernanceService(HttpClient client, WolfAuthRemoteClientOptions remote,
+        WolfAuthOptions options, IWolfAuthRemoteServiceTokenProvider tokens, WolfAuthAuditContext? auditContext = null)
     {
         _client = client; _remote = remote; _options = options; _tokens = tokens;
+        _auditContext = auditContext ?? new();
         _json.Converters.Add(new WolfAuthJsonStringKeyConverterFactory());
     }
 
@@ -57,6 +64,7 @@ public sealed class WolfAuthRemoteGovernanceService : IWolfAuthGovernanceService
                 { Scope = _remote.Scope, ActorSubjectId = actor, ExpectedPolicyVersion = version,
                     Change = change, Simulation = simulation }, options: _json)
             };
+            message.Headers.Add(WolfAuthHttpAuditContextFactory.HeaderName, _auditContext.CorrelationId.ToString("n"));
             using var response = await _client.SendAsync(message, HttpCompletionOption.ResponseHeadersRead, timeout.Token);
             if (!response.IsSuccessStatusCode) return Failure<T>("provider-error", version);
             var body = await response.Content.ReadFromJsonAsync<WolfAuthRemoteGovernanceResponse<T>>(_json, timeout.Token);

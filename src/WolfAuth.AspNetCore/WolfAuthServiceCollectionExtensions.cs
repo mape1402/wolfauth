@@ -45,7 +45,8 @@ public static class WolfAuthServiceCollectionExtensions
             new WolfAuthAuditingEvaluator(
                 serviceProvider.GetRequiredService<WolfAuthRemoteEvaluator>(),
                 serviceProvider.GetRequiredService<IWolfAuthAuditStore>(),
-                serviceProvider.GetService<IWolfAuthDecisionAuditStore>())));
+                serviceProvider.GetService<IWolfAuthDecisionAuditStore>(),
+                serviceProvider.GetRequiredService<WolfAuthAuditContext>())));
         services.Replace(ServiceDescriptor.Scoped<IWolfAuthAdministrationService>(serviceProvider =>
             serviceProvider.GetRequiredService<WolfAuthRemoteEvaluator>()));
         return services;
@@ -71,6 +72,8 @@ public static class WolfAuthServiceCollectionExtensions
         services.AddLogging();
         services.AddAuthorization();
         services.AddHttpContextAccessor();
+        services.TryAddScoped<WolfAuthHttpAuditContextFactory>();
+        services.TryAddScoped(provider => provider.GetRequiredService<WolfAuthHttpAuditContextFactory>().Create());
         services.ConfigureHttpJsonOptions(options =>
         {
             options.SerializerOptions.Converters.Add(new WolfAuthJsonStringKeyConverterFactory());
@@ -162,6 +165,7 @@ public static class WolfAuthServiceCollectionExtensions
         return new WolfAuthAuditingEvaluator(
             evaluator,
             serviceProvider.GetRequiredService<IWolfAuthAuditStore>(),
-            serviceProvider.GetService<IWolfAuthDecisionAuditStore>());
+            serviceProvider.GetService<IWolfAuthDecisionAuditStore>(),
+            serviceProvider.GetRequiredService<WolfAuthAuditContext>());
     }
 }

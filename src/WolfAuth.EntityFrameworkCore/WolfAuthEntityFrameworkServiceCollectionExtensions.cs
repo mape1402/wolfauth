@@ -44,6 +44,7 @@ public static class WolfAuthEntityFrameworkServiceCollectionExtensions
         services.AddScoped<IWolfAuthCatalogStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthServiceCatalogStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthGovernanceStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
+        services.AddScoped<IWolfAuthPolicyMigrationStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthResourceOwnershipStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthLocalStateReader>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());
         services.AddScoped<IWolfAuthAuditStore>(provider => provider.GetRequiredService<WolfAuthEntityFrameworkStore>());

@@ -8,6 +8,11 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
     private readonly IWolfAuthEvaluator _inner;
     private readonly IWolfAuthAuditStore _auditStore;
     private readonly IWolfAuthDecisionAuditStore? _decisionAuditStore;
+    private readonly WolfAuthAuditContext _auditContext;
+
+    /// <summary>Preserves the original evaluator constructor for compiled consumers.</summary>
+    public WolfAuthAuditingEvaluator(IWolfAuthEvaluator inner, IWolfAuthAuditStore auditStore,
+        IWolfAuthDecisionAuditStore? decisionAuditStore) : this(inner, auditStore, decisionAuditStore, null) { }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthAuditingEvaluator"/> class.
@@ -15,14 +20,17 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
     /// <param name="inner">The evaluator to decorate.</param>
     /// <param name="auditStore">The audit store that receives decision records.</param>
     /// <param name="decisionAuditStore">An optional durable store for request-time decisions.</param>
+    /// <param name="auditContext">The correlation shared with the host operation.</param>
     public WolfAuthAuditingEvaluator(
         IWolfAuthEvaluator inner,
         IWolfAuthAuditStore auditStore,
-        IWolfAuthDecisionAuditStore? decisionAuditStore = null)
+        IWolfAuthDecisionAuditStore? decisionAuditStore = null,
+        WolfAuthAuditContext? auditContext = null)
     {
         _inner = inner;
         _auditStore = auditStore;
         _decisionAuditStore = decisionAuditStore;
+        _auditContext = auditContext ?? new();
     }
 
     /// <inheritdoc />
@@ -57,12 +65,13 @@ public sealed class WolfAuthAuditingEvaluator : IWolfAuthEvaluator
     /// <param name="context">The evaluation context.</param>
     /// <param name="result">The evaluation result.</param>
     /// <returns>The audit record to store.</returns>
-    private static WolfAuthAuditRecord CreateAuditRecord(
+    private WolfAuthAuditRecord CreateAuditRecord(
         WolfAuthEvaluationContext context,
         WolfAuthEvaluationResult result)
     {
         var metadata = new Dictionary<string, string>
         {
+            ["correlationId"] = _auditContext.CorrelationId.ToString("n"),
             ["kind"] = context.Kind.ToString(),
             ["reason"] = result.Reason.ToString(),
             ["scope"] = context.ScopeKey.ToString()

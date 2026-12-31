@@ -14,6 +14,14 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
     private readonly IWolfAuthUnitOfWork? _unitOfWork;
     private readonly IWolfAuthAuditStore? _auditStore;
     private readonly IWolfAuthEffectiveAccessCache? _cache;
+    private readonly WolfAuthAuditContext _auditContext;
+    private readonly WolfAuthOptions? _options;
+
+    /// <summary>Preserves the original administration constructor for compiled consumers.</summary>
+    public WolfAuthAdministrationService(IWolfAuthAssignmentStore assignmentStore, IWolfAuthAssignmentValidator assignmentValidator,
+        IWolfAuthEvaluator evaluator, IWolfAuthSubjectStore subjectStore, IWolfAuthUnitOfWork? unitOfWork,
+        IWolfAuthAuditStore? auditStore, IWolfAuthEffectiveAccessCache? cache)
+        : this(assignmentStore, assignmentValidator, evaluator, subjectStore, unitOfWork, auditStore, cache, null, null) { }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthAdministrationService"/> class.
@@ -25,6 +33,8 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
     /// <param name="unitOfWork">The optional unit of work used to commit changes.</param>
     /// <param name="auditStore">The optional audit store.</param>
     /// <param name="cache">The optional effective access cache.</param>
+    /// <param name="auditContext">The correlation shared with the host operation.</param>
+    /// <param name="options">The host's active policy version.</param>
     public WolfAuthAdministrationService(
         IWolfAuthAssignmentStore assignmentStore,
         IWolfAuthAssignmentValidator assignmentValidator,
@@ -32,7 +42,9 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
         IWolfAuthSubjectStore subjectStore,
         IWolfAuthUnitOfWork? unitOfWork = null,
         IWolfAuthAuditStore? auditStore = null,
-        IWolfAuthEffectiveAccessCache? cache = null)
+        IWolfAuthEffectiveAccessCache? cache = null,
+        WolfAuthAuditContext? auditContext = null,
+        WolfAuthOptions? options = null)
     {
         _assignmentStore = assignmentStore;
         _assignmentValidator = assignmentValidator;
@@ -41,6 +53,8 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
         _unitOfWork = unitOfWork;
         _auditStore = auditStore;
         _cache = cache;
+        _auditContext = auditContext ?? new();
+        _options = options;
     }
 
     /// <inheritdoc />
@@ -200,7 +214,9 @@ public sealed class WolfAuthAdministrationService : IWolfAuthAdministrationServi
             Message = assignment.AssignmentId,
             Metadata = new Dictionary<string, string>
             {
-                ["correlationId"] = Guid.NewGuid().ToString("n"),
+                ["correlationId"] = _auditContext.CorrelationId.ToString("n"),
+                ["policyVersion"] = _options?.PolicyVersion ?? "unavailable",
+                ["decisionReason"] = "assignment-validated",
                 ["assignmentId"] = assignment.AssignmentId,
                 ["targetKind"] = assignment.TargetKind.ToString(),
                 ["grantKind"] = assignment.GrantKind.ToString(),

@@ -7,16 +7,22 @@ public sealed class WolfAuthIdentityAuditService : IWolfAuthIdentityAuditService
 {
     private readonly IWolfAuthAuditStore _store;
     private readonly IWolfAuthUnitOfWork _unitOfWork;
+    private readonly WolfAuthOptions? _options;
+
+    /// <summary>Preserves the original identity audit constructor for compiled consumers.</summary>
+    public WolfAuthIdentityAuditService(IWolfAuthAuditStore store, IWolfAuthUnitOfWork unitOfWork) : this(store, unitOfWork, null) { }
 
     /// <summary>
     /// Initializes the identity audit service.
     /// </summary>
     /// <param name="store">The audit store.</param>
     /// <param name="unitOfWork">The unit of work used for durable stores.</param>
-    public WolfAuthIdentityAuditService(IWolfAuthAuditStore store, IWolfAuthUnitOfWork unitOfWork)
+    /// <param name="options">The host's active policy version, when configured.</param>
+    public WolfAuthIdentityAuditService(IWolfAuthAuditStore store, IWolfAuthUnitOfWork unitOfWork, WolfAuthOptions? options = null)
     {
         _store = store;
         _unitOfWork = unitOfWork;
+        _options = options;
     }
 
     /// <inheritdoc />
@@ -47,7 +53,9 @@ public sealed class WolfAuthIdentityAuditService : IWolfAuthIdentityAuditService
             Metadata = new Dictionary<string, string>
             {
                 ["correlationId"] = identityEvent.CorrelationId.ToString("n"),
-                ["actor"] = actor is null ? "unknown" : "subject"
+                ["actor"] = actor is null ? "unknown" : "subject",
+                ["decisionReason"] = identityEvent.Action.ToString(),
+                ["policyVersion"] = _options?.PolicyVersion ?? "unavailable"
             }
         }, cancellationToken);
         await _unitOfWork.CommitAsync(cancellationToken);

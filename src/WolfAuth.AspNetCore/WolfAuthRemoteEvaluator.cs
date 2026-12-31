@@ -16,6 +16,11 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     private readonly IWolfAuthRemoteServiceTokenProvider _tokens;
     private readonly WolfAuthRemoteDecisionCache? _cache;
     private readonly WolfAuthRemoteCircuitBreaker _circuit;
+    private readonly WolfAuthAuditContext _auditContext;
+
+    /// <summary>Preserves the original remote evaluator constructor for compiled consumers.</summary>
+    public WolfAuthRemoteEvaluator(HttpClient client, WolfAuthRemoteClientOptions options, IWolfAuthRemoteServiceTokenProvider tokens,
+        WolfAuthRemoteDecisionCache? cache, WolfAuthRemoteCircuitBreaker? circuit) : this(client, options, tokens, cache, circuit, null) { }
 
     /// <summary>
     /// Initializes the remote evaluator with host-owned HTTP and credential dependencies.
@@ -25,17 +30,21 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
     /// <param name="tokens">The service credential provider.</param>
     /// <param name="cache">The optional versioned decision cache.</param>
     /// <param name="circuit">The decision circuit shared by the hosting service.</param>
+    /// <param name="auditContext">The correlation forwarded to the authority as audit metadata.</param>
+    [global::Microsoft.Extensions.DependencyInjection.ActivatorUtilitiesConstructor]
     public WolfAuthRemoteEvaluator(
         HttpClient client,
         WolfAuthRemoteClientOptions options,
         IWolfAuthRemoteServiceTokenProvider tokens,
         WolfAuthRemoteDecisionCache? cache = null,
-        WolfAuthRemoteCircuitBreaker? circuit = null)
+        WolfAuthRemoteCircuitBreaker? circuit = null,
+        WolfAuthAuditContext? auditContext = null)
     {
         _client = client;
         _options = options;
         _tokens = tokens;
         _cache = cache;
+        _auditContext = auditContext ?? new();
         _circuit = circuit ?? new WolfAuthRemoteCircuitBreaker(
             options.CircuitFailureThreshold, options.CircuitOpenDuration);
     }
@@ -296,11 +305,13 @@ public sealed class WolfAuthRemoteEvaluator : IWolfAuthEvaluator, IWolfAuthAdmin
             return null;
         }
 
-        return new HttpRequestMessage(HttpMethod.Post, path)
+        var message = new HttpRequestMessage(HttpMethod.Post, path)
         {
             Headers = { Authorization = new AuthenticationHeaderValue("Bearer", token) },
             Content = JsonContent.Create(body, options: JsonOptions)
         };
+        message.Headers.Add(WolfAuthHttpAuditContextFactory.HeaderName, _auditContext.CorrelationId.ToString("n"));
+        return message;
     }
 
     private bool IsValidResponse(

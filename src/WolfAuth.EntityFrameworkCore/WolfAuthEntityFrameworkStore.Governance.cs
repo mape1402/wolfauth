@@ -7,7 +7,11 @@ namespace WolfAuth.EntityFrameworkCore;
 public sealed partial class WolfAuthEntityFrameworkStore
 {
     /// <inheritdoc />
-    public void DiscardPendingChanges() => _dbContext.ChangeTracker.Clear();
+    public void DiscardPendingChanges()
+    {
+        _dbContext.ChangeTracker.Clear();
+        _policyReplacementStaged = false;
+    }
 
     /// <inheritdoc />
     public async ValueTask CaptureTeamChangeAsync(string teamKey, CancellationToken cancellationToken = default)
