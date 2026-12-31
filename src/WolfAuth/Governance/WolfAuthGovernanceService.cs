@@ -9,16 +9,24 @@ public sealed class WolfAuthGovernanceService : IWolfAuthGovernanceService
     private readonly WolfAuthOptions _options;
     private readonly WolfAuthGovernanceMutations _mutations;
     private readonly WolfAuthGovernanceSimulator _simulator;
+    private readonly WolfAuthAuditContext _auditContext;
+
+    /// <summary>Preserves the original governance constructor for compiled consumers.</summary>
+    public WolfAuthGovernanceService(IWolfAuthGovernanceStore store, IWolfAuthEvaluator evaluator,
+        IWolfAuthPermissionRegistry registry, WolfAuthOptions options, IEnumerable<IWolfAuthReadOnlyPolicyEvaluator>? simulationPolicies)
+        : this(store, evaluator, registry, options, simulationPolicies, null) { }
 
     /// <summary>Initializes explicit persistence, authorization, catalog and read-only simulation dependencies.</summary>
     public WolfAuthGovernanceService(IWolfAuthGovernanceStore store, IWolfAuthEvaluator evaluator,
         IWolfAuthPermissionRegistry registry, WolfAuthOptions options,
-        IEnumerable<IWolfAuthReadOnlyPolicyEvaluator>? simulationPolicies = null)
+        IEnumerable<IWolfAuthReadOnlyPolicyEvaluator>? simulationPolicies = null,
+        WolfAuthAuditContext? auditContext = null)
     {
         _store = store;
         _evaluator = evaluator;
         _registry = registry;
         _options = options;
+        _auditContext = auditContext ?? new();
         _mutations = new(store, registry);
         _simulator = new(registry, options, simulationPolicies ?? []);
     }
@@ -182,7 +190,7 @@ public sealed class WolfAuthGovernanceService : IWolfAuthGovernanceService
             Succeeded = succeeded, Message = operation,
             Metadata = new Dictionary<string, string>
             {
-                ["correlationId"] = Guid.NewGuid().ToString("n"),
+                ["correlationId"] = _auditContext.CorrelationId.ToString("n"),
                 ["decisionReason"] = reason,
                 ["policyVersion"] = version ?? "unavailable",
                 ["operation"] = operation

@@ -64,5 +64,14 @@ public enum WolfAuthAuditAction
     GovernanceChanged = 11,
 
     /// <summary>A proposed policy was simulated without activation.</summary>
-    PolicySimulated = 12
+    PolicySimulated = 12,
+
+    /// <summary>A policy migration package was exported or its export was denied.</summary>
+    PolicyExported = 13,
+
+    /// <summary>A policy package was imported or its import was denied.</summary>
+    PolicyImported = 14,
+
+    /// <summary>A migration package was compared without activating it.</summary>
+    PolicyMigrationCompared = 15
 }

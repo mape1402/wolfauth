@@ -66,10 +66,20 @@ public sealed class WolfAuthDbContext : DbContext
     /// <summary>Gets persisted governance service definitions.</summary>
     public DbSet<WolfAuthServiceDefinitionEntity> GovernanceServices => Set<WolfAuthServiceDefinitionEntity>();
 
+    /// <summary>Gets the optimistic revision guarding complete policy import and rollback.</summary>
+    public DbSet<WolfAuthPolicyStateRevisionEntity> PolicyStateRevisions => Set<WolfAuthPolicyStateRevisionEntity>();
+
     /// <inheritdoc />
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
         ArgumentNullException.ThrowIfNull(modelBuilder);
+
+        modelBuilder.Entity<WolfAuthPolicyStateRevisionEntity>(entity =>
+        {
+            entity.HasKey(item => item.StateKey);
+            entity.Property(item => item.StateKey).HasMaxLength(100);
+            entity.Property(item => item.Revision).IsConcurrencyToken();
+        });
 
         modelBuilder.Entity<WolfAuthBoundedContextEntity>(entity =>
         {

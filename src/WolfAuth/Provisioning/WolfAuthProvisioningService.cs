@@ -8,6 +8,11 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
     private readonly IWolfAuthSubjectStore _subjectStore;
     private readonly IWolfAuthUnitOfWork? _unitOfWork;
     private readonly IWolfAuthAuditStore? _auditStore;
+    private readonly WolfAuthAuditContext _auditContext;
+
+    /// <summary>Preserves the original provisioning constructor for compiled consumers.</summary>
+    public WolfAuthProvisioningService(IWolfAuthSubjectStore subjectStore, IWolfAuthUnitOfWork? unitOfWork,
+        IWolfAuthAuditStore? auditStore) : this(subjectStore, unitOfWork, auditStore, null) { }
 
     /// <summary>
     /// Initializes a new instance of the <see cref="WolfAuthProvisioningService"/> class.
@@ -15,14 +20,17 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
     /// <param name="subjectStore">The subject store.</param>
     /// <param name="unitOfWork">The optional unit of work used to commit changes.</param>
     /// <param name="auditStore">The optional audit store.</param>
+    /// <param name="auditContext">The correlation shared with the host operation.</param>
     public WolfAuthProvisioningService(
         IWolfAuthSubjectStore subjectStore,
         IWolfAuthUnitOfWork? unitOfWork = null,
-        IWolfAuthAuditStore? auditStore = null)
+        IWolfAuthAuditStore? auditStore = null,
+        WolfAuthAuditContext? auditContext = null)
     {
         _subjectStore = subjectStore;
         _unitOfWork = unitOfWork;
         _auditStore = auditStore;
+        _auditContext = auditContext ?? new();
     }
 
     /// <inheritdoc />
@@ -152,7 +160,7 @@ public sealed class WolfAuthProvisioningService : IWolfAuthProvisioningService
             Message = change.Message,
             Metadata = new Dictionary<string, string>
             {
-                ["correlationId"] = Guid.NewGuid().ToString("n"),
+                ["correlationId"] = _auditContext.CorrelationId.ToString("n"),
                 ["actor"] = "system"
             }
         }, cancellationToken);
